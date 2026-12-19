@@ -300,6 +300,6 @@ struct SSHOperationLog: Identifiable {
         picker.canChooseFiles=true;picker.canChooseDirectories=false;picker.allowsMultipleSelection=false
         picker.directoryURL=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
         picker.showsHiddenFiles=true
-        if picker.runModal()==.OK,let url=picker.url {config.identityPath=url.path}
+        if picker.runModal() == .OK, let url = picker.url { config.identityPath = url.path }
     }
 }
