@@ -23,3 +23,7 @@ dist/
 *openapi.json
 *settings-*.json
 *.log
+
+# Python test caches
+__pycache__/
+*.pyc

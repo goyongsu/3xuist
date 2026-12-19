@@ -70,7 +70,7 @@ import AppKit
                 Divider().padding(.vertical,8)
                 List(selection:Binding<Section?>(get:{store.section},set:{if let v=$0 {store.section=v}})) {
                     SwiftUI.Section("Управление") {
-                        ForEach([Section.dashboard,.clients,.inbounds,.groups,.nodes,.logs,.xray]) { item in Label(item.title,systemImage:item.symbol).tag(item) }
+                        ForEach([Section.dashboard,.clients,.inbounds,.groups,.nodes,.logs,.xray,.ssh]) { item in Label(item.title,systemImage:item.symbol).tag(item) }
                     }
                     SwiftUI.Section("Приложение") {
                         ForEach([Section.vpn,.updates,.data,.settings]) { item in Label(item.title,systemImage:item.symbol).tag(item) }
@@ -90,11 +90,20 @@ import AppKit
                     HStack { Text(notice).font(.caption); Spacer(); Button {store.notice=nil} label:{Image(systemName:"xmark.circle")}.buttonStyle(.borderless) }
                         .padding(9).background(Color(nsColor:.controlBackgroundColor))
                 }
+                if let message=store.statusWarning {
+                    HStack {
+                        Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        Text(message).font(.callout)
+                        Spacer()
+                        Button("Повторить") {Task {await store.refreshStatus()}}.disabled(!store.connected || store.serverOperationActive)
+                        Button {store.statusWarning=nil} label:{Image(systemName:"xmark")}.buttonStyle(.borderless)
+                    }.padding(9).background(Color.orange.opacity(0.10))
+                }
                 if let error=store.error {
                     HStack { Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange); Text(error).font(.callout).textSelection(.enabled); Spacer(); Button {store.error=nil} label:{Image(systemName:"xmark")}.buttonStyle(.borderless) }
                         .padding(10).background(Color.orange.opacity(0.10))
                 }
-                if !store.connected && ![Section.vpn,.settings,.updates,.data].contains(store.section) {
+                if !store.connected && ![Section.ssh,.vpn,.settings,.updates,.data].contains(store.section) {
                     ServerWelcomeView(editProfile:{profileEditor=$0})
                 } else {
                     switch store.section {
@@ -105,6 +114,7 @@ import AppKit
                     case .nodes: DataListView(title:"Ноды",kind:.nodes)
                     case .logs: LogsView()
                     case .xray: XrayView()
+                    case .ssh: SSHManagementView()
                     case .vpn: VPNView()
                     case .updates: UpdatesView()
                     case .data: DataBackupView()

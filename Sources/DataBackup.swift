@@ -61,7 +61,7 @@ private struct LocalBackup:Codable {
                 VStack(alignment:.leading,spacing:11) {
                     Label("Настройки приложения",systemImage:"doc.zipper").font(.headline)
                     Text("Экспортирует список панелей, тему, размер страницы, видимость колонок. Восстановление добавляет недостающие панели, не заменяя текущие профили.").font(.callout).foregroundStyle(.secondary)
-                    Text("Файл JSON содержит адреса и логины панелей; храните его в безопасном месте. Пароли, API-токены, cookies и VPN-ссылки не экспортируются.").font(.caption).foregroundStyle(.secondary)
+                    Text("Файл JSON содержит адреса и логины панелей; храните его в безопасном месте. Пароли, API-токены, cookies, VPN-ссылки и локальные SSH-настройки не экспортируются.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button{exportSettings()}label:{Label("Экспорт настроек",systemImage:"square.and.arrow.up")}
                         Button{chooseImport()}label:{Label("Импорт настроек",systemImage:"square.and.arrow.down")}

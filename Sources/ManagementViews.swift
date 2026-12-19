@@ -22,6 +22,8 @@ import AppKit
                     Toggle("Подключения",isOn:$showInbounds)
                     Toggle("Срок действия",isOn:$showExpiry)
                     Toggle("Лимиты",isOn:$showLimits)
+                    Divider()
+                    Button("Сортировка по умолчанию"){store.resetClientSort()}
                 } label:{Label("Колонки",systemImage:"tablecells")}
                 Button {Task {await store.refreshInbounds();edit=ClientDraft()}} label:{Label("Новый клиент",systemImage:"plus")}
                     .buttonStyle(.borderedProminent).disabled(!store.connected || store.busy || store.serverOperationActive)
@@ -67,6 +69,9 @@ import AppKit
                 Button {store.page=min(pageCount,store.page+1);store.renderClientPage()} label:{Image(systemName:"chevron.right")}.disabled(store.page>=pageCount || store.busy)
             }
         }.padding(20)
+        .onChange(of:showInbounds){if !showInbounds && store.clientSortKey == .inbounds {store.resetClientSort()}}
+        .onChange(of:showExpiry){if !showExpiry && store.clientSortKey == .expiry {store.resetClientSort()}}
+        .onChange(of:showLimits){if !showLimits && store.clientSortKey == .limits {store.resetClientSort()}}
         .sheet(item:$edit) { d in ClientEditor(draft:d) }
         .sheet(item:$detail) { c in ClientDetail(client:c) }
         .alert("Подтвердите действие",isPresented:Binding(get:{action != nil},set:{if !$0 {action=nil}})) {
@@ -76,17 +81,26 @@ import AppKit
     }
     private func header(_ columns:ClientColumns)->some View {
         HStack(spacing:ClientColumns.gap) {
-            Text("В сети ↓").frame(width:columns.online,alignment:.leading)
-                .help("Сначала в сети, затем не в сети; по последней активности")
-            Text("Клиент").frame(width:columns.client,alignment:.leading)
-            if showInbounds {Text("Подключения").frame(width:columns.inbound,alignment:.leading)}
-            Text("Трафик").padding(.leading,8).frame(width:columns.traffic,alignment:.leading)
-            if showExpiry {Text("Срок действия").frame(width:columns.expiry,alignment:.leading)}
-            if showLimits {Text("Лимиты").frame(width:columns.limits,alignment:.leading)}
-            Text("Статус доступа").frame(width:columns.access,alignment:.leading)
+            sortHeader("В сети",key:.presence,width:columns.online,help:"Присутствие и последняя активность")
+            sortHeader("Клиент",key:.name,width:columns.client,help:"Имя клиента")
+            if showInbounds {sortHeader("Подключения",key:.inbounds,width:columns.inbound,help:"Название первого Inbound")}
+            sortHeader("Трафик",key:.traffic,width:columns.traffic,leading:8,help:"Суммарный трафик")
+            if showExpiry {sortHeader("Срок действия",key:.expiry,width:columns.expiry,help:"Дата истечения; бессрочные в конце при сортировке по возрастанию")}
+            if showLimits {sortHeader("Лимиты",key:.limits,width:columns.limits,help:"Сначала IP, затем HWID; безлимит считается максимальным")}
+            sortHeader("Статус доступа",key:.access,width:columns.access,help:"Активен, исчерпан, истёк, отключён")
             Color.clear.frame(width:columns.actions,height:1)
         }.font(.caption.weight(.medium)).foregroundStyle(.secondary)
             .padding(.horizontal,ClientColumns.padding).padding(.vertical,4)
+    }
+    private func sortHeader(_ title:String,key:ClientSortKey,width:CGFloat,leading:CGFloat=0,help:String)->some View {
+        let active=store.clientSortKey==key
+        return Button {store.sortClients(by:key)} label:{
+            HStack(spacing:3) {
+                Text(title).lineLimit(1).minimumScaleFactor(0.8)
+                if active {Image(systemName:store.clientSortDescending ? "arrow.down":"arrow.up").font(.caption2.weight(.semibold))}
+            }.padding(.leading,leading).frame(width:width,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(active ? Color.primary:Color.secondary)
+            .help("Сортировать: "+help+". Повторное нажатие меняет направление.")
     }
     private func clientRow(_ c:ClientRow,columns:ClientColumns)->some View {
         HStack(spacing:ClientColumns.gap) {

@@ -20,5 +20,7 @@ it; otherwise contact the maintainer privately at https://t.me/goyongsu.
 - Installation of panel/Xray updates and destructive client operations require
   deliberate confirmation. Test on a non-production panel first.
 
+- Optional SSH uses local OpenSSH, strict known-host validation, key authentication, and fixed commands only. Private keys are not copied. The server-side swap helper requires explicit installation, a dedicated restricted sudo rule and conservative preflight checks; no automatic execution. It cannot guarantee recovery during kernel or host failure. See Documentation/SSH.ru.md.
+
 The alpha release build is ad-hoc signed. Developer ID signing and notarization
 are not configured; prefer building from source locally until they are added.

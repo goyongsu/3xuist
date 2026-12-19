@@ -15,6 +15,21 @@ import AppKit
     private var onlineRequestID = UUID()
     @Published var busy = false
     @Published var error: String?
+    @Published var statusWarning: String?
+    private var statusRequestID: UUID?
+    private var consecutiveStatusFailures=0
+    @Published var sshConfigurations:[UUID:SSHConfiguration]=[:] {
+        didSet {
+            if let data=try? JSONEncoder().encode(sshConfigurations) {
+                UserDefaults.standard.set(data,forKey:"sshConfigurations")
+            }
+        }
+    }
+    @Published var sshReports:[UUID:SSHObservation]=[:]
+    @Published var sshBusy:Set<UUID>=[]
+    @Published var sshLogs:[UUID:[SSHOperationLog]]=[:]
+    @Published private(set) var clientSortKey:ClientSortKey = .presence
+    @Published private(set) var clientSortDescending=true
     @Published var notice: String?
     @Published var status: JSONValue = .null
     @Published var clients: [ClientRow] = []
@@ -67,6 +82,11 @@ import AppKit
         serverOperations.insert(id)
         return true
     }
+    func beginSSHOperation(_ id:UUID) -> Bool {
+        guard selectedID==id,!busy,!serverOperations.contains(id),panelUpdateRuns[id]==nil else {return false}
+        serverOperations.insert(id)
+        return true
+    }
     func endServerOperation(_ id:UUID) {serverOperations.remove(id)}
     var serverOperationActive:Bool {selectedID.map{serverOperations.contains($0)} ?? false}
 
@@ -77,12 +97,25 @@ import AppKit
         if let data = UserDefaults.standard.data(forKey:"panelProfiles"), let stored = try? JSONDecoder().decode([ServerProfile].self, from:data) { profiles = stored }
         if let data=UserDefaults.standard.data(forKey:"pendingPanelUpdateRuns"),
            let runs=try? JSONDecoder().decode([UUID:String].self,from:data) {panelUpdateRuns=runs}
+        if let data=UserDefaults.standard.data(forKey:"sshConfigurations"),
+           let saved=try? JSONDecoder().decode([UUID:SSHConfiguration].self,from:data) {
+            sshConfigurations=saved.filter { key,value in
+                profiles.contains(where:{$0.id==key && $0.baseURL?.absoluteString==value.panelAddress}) && value.valid
+            }
+        }
         manuallyDisconnected = Set((UserDefaults.standard.stringArray(forKey:"disconnectedPanels") ?? []).compactMap { UUID(uuidString:$0) })
     }
     var selected: ServerProfile? { profiles.first { $0.id == selectedID } }
     var statusTitle: String {
         if connected { return "Подключено" }
         return busy ? "Подключение…" : "Не подключено"
+    }
+    private func panelErrorMessage(_ error:Error)->String {
+        let ns=error as NSError
+        if ns.domain==NSURLErrorDomain && ns.code==NSURLErrorTimedOut {
+            return "Панель не ответила вовремя. Проверьте соединение и состояние сервера. Если выполнялось изменение, сначала проверьте его результат."
+        }
+        return error.localizedDescription
     }
     private func persist() {
         if let data = try? JSONEncoder().encode(profiles) { UserDefaults.standard.set(data, forKey:"panelProfiles") }
@@ -129,6 +162,8 @@ import AppKit
             } else { current.close() }
         }
         api=nil; connected=false; busy=false; canRetry=false; error=nil; notice=nil
+        statusRequestID=nil;statusWarning=nil;consecutiveStatusFailures=0
+        clientSortKey = .presence;clientSortDescending=true
         status = .null; clients=[]; allClients=[]; lastSeen=[:]; clientListLoaded=false; appliedClientFilter=""; summary = .null; onlineEmails=nil; summaryUpdatedAt=nil;onlineUpdatedAt=nil
         inbounds=[]; groups=[]; nodes=[]; logs=[]; links=[]; metricHistory=[:];localMetricHistory=[:];historyLoading=false;historyUnavailable=false;lastUpdated=nil
         page=1; filtered=0; search=""; filter=""
@@ -160,6 +195,7 @@ import AppKit
     func remove(_ p: ServerProfile) {
         guard !serverOperations.contains(p.id) else{return}
         panelUpdateRuns.removeValue(forKey:p.id);operationMessages.removeValue(forKey:p.id)
+        sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id)
         dropSession(p.id,forgetCookies:true)
         if selectedID == p.id { select(nil) }
         profiles.removeAll { $0.id == p.id }; persist()
@@ -173,6 +209,9 @@ import AppKit
         guard !serverOperations.contains(p.id) else {throw AppError.message("Дождитесь завершения серверной операции.")}
         if let index = profiles.firstIndex(where:{ $0.id == p.id }) {
             let prior=profiles[index]
+            if prior.baseURL != p.baseURL {
+                sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id)
+            }
             if !prior.sameLogin(as:p) {
                 panelUpdateRuns.removeValue(forKey:p.id);operationMessages.removeValue(forKey:p.id)
                 dropSession(p.id,forgetCookies:true)
@@ -222,7 +261,7 @@ import AppKit
                 self.notice="Сессия истекла или доступ отклонён. Войдите заново."
             } else {
                 if let current=api, sessions[p.id] !== current {current.close();api=nil}
-                self.error=error.localizedDescription
+                self.error=panelErrorMessage(error)
             }
         }
     }
@@ -256,7 +295,7 @@ import AppKit
         } catch {
             guard mark == generation else { return }
             dropSession(p.id,forgetCookies:true);connected=false;busy=false
-            self.error=error.localizedDescription
+            self.error=panelErrorMessage(error)
         }
     }
     private func startPolling() {
@@ -265,10 +304,11 @@ import AppKit
         pollTask=Task { [weak self] in
             var tick=0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds:5_000_000_000)
+                let delay=min(30,5*(1+min(5,self?.consecutiveStatusFailures ?? 0)))
+                try? await Task.sleep(nanoseconds:UInt64(delay)*1_000_000_000)
                 guard !Task.isCancelled, let self=self, self.generation == mark, self.connected else { return }
                 if self.serverOperationActive {continue}
-                await self.refreshStatus()
+                guard await self.refreshStatus() else {continue}
                 tick += 1
                 if self.section == .clients && !self.busy {
                     if tick % 6 == 0 {
@@ -283,20 +323,34 @@ import AppKit
         }
         // Polling is the reliable fallback for both session and token authentication.
     }
-    func refreshStatus() async {
-        guard let api=api, connected else { return }
-        let mark=generation
+    @discardableResult func refreshStatus() async -> Bool {
+        guard let api=api, connected, statusRequestID==nil else { return false }
+        let mark=generation, requestID=UUID()
+        statusRequestID=requestID
+        defer {if statusRequestID==requestID {statusRequestID=nil}}
         do {
             let newStatus=try await api.status()
-            guard mark == generation else { return }
+            guard mark == generation, !Task.isCancelled else { return false }
             status=newStatus; lastUpdated=Date(); addMetric(newStatus)
+            statusWarning=nil;consecutiveStatusFailures=0
+            return true
         } catch {
-            guard mark == generation, !Task.isCancelled else { return }
+            guard mark == generation, !Task.isCancelled else { return false }
             if needsLogin(error),let id=selectedID {
                 dropSession(id,forgetCookies:true);pollTask?.cancel();canRetry=false
                 manuallyDisconnected.insert(id);persistDisconnects()
+                statusWarning=nil
                 self.notice="Сессия истекла или доступ отклонён. Войдите заново."
-            } else {self.error=error.localizedDescription}
+            } else {
+                consecutiveStatusFailures=min(5,consecutiveStatusFailures+1)
+                let ns=error as NSError
+                if ns.domain==NSURLErrorDomain && ns.code==NSURLErrorTimedOut {
+                    statusWarning="Панель не ответила вовремя. Показаны последние полученные данные; повторим запрос автоматически."
+                } else {
+                    statusWarning="Не удалось обновить состояние панели: "+error.localizedDescription
+                }
+            }
+            return false
         }
     }
     private func addMetric(_ value: JSONValue) {
@@ -358,7 +412,7 @@ import AppKit
         } catch { if generation == mark && !Task.isCancelled { notice="Сводка клиентов недоступна: "+error.localizedDescription } }
     }
     func refreshDashboard() async {
-        await refreshStatus()
+        guard await refreshStatus() else {return}
         await refreshSummary()
         await refreshHistory()
     }
@@ -391,12 +445,27 @@ import AppKit
             await refreshOnlinePresence()
             guard mark == generation,clientRequestID == requestID,!Task.isCancelled else {return}
             renderClientPage()
-        } catch { if mark == generation && clientRequestID == requestID && !Task.isCancelled { self.error=error.localizedDescription } }
+        } catch { if mark == generation && clientRequestID == requestID && !Task.isCancelled { self.error=panelErrorMessage(error) } }
     }
     enum Presence {case online,offline,unknown}
     func lastActivity(for row:ClientRow)->Double {
         let v=lastSeen[row.email] ?? row.raw["traffic"]["lastOnline"].number
+        guard v.isFinite,v>=0 else{return 0}
         return v > 1_000_000_000_000 ? v/1000 : v
+    }
+    func sortClients(by key:ClientSortKey) {
+        if clientSortKey==key {clientSortDescending.toggle()}
+        else {clientSortKey=key;clientSortDescending=key.initialDescending}
+        page=1;renderClientPage()
+    }
+    func resetClientSort() {
+        clientSortKey = .presence;clientSortDescending=true;page=1;renderClientPage()
+    }
+    private func accessSortRank(_ c:ClientRow,now:Date)->Int {
+        if !c.enabled {return 3}
+        if c.expiryDate.map({$0<=now})==true {return 2}
+        if c.quotaExhausted {return 1}
+        return 0
     }
     func renderClientPage() {
         guard clientListLoaded else {return}
@@ -406,13 +475,24 @@ import AppKit
             return (row.email,rank)
         })
         let candidates=appliedClientFilter == "online" ? allClients.filter{ranks[$0.email]==0} : allClients
-        let rows=candidates.sorted {a,b in
-            let ar=ranks[a.email] ?? 2, br=ranks[b.email] ?? 2
-            if ar != br {return ar < br}
-            let at=lastActivity(for:a), bt=lastActivity(for:b)
-            if at != bt {return at > bt}
-            return a.email < b.email
+        let descending=clientSortDescending
+        let key=clientSortKey
+        let now=Date()
+        let names=Dictionary(inbounds.map{($0.id,$0.title.isEmpty ? "#"+String($0.id):$0.title)},uniquingKeysWith:{first,_ in first})
+        var entries:[(row:ClientRow,sort:ClientSortRecord)]=[]
+        entries.reserveCapacity(candidates.count)
+        for row in candidates {
+            let inbound:String?=row.inboundIDs.first.map{names[$0] ?? "#"+String($0)}
+            let record=ClientSortRecord(email:row.email,presence:ranks[row.email] ?? 2,lastActivity:lastActivity(for:row),
+                                        inbound:inbound,traffic:row.trafficTotal,
+                                        expiry:ClientSortRecord.expiryValue(row.raw["expiryTime"].optionalNumber),
+                                        ipLimit:ClientSortRecord.limitValue(row.raw["limitIp"].optionalNumber),
+                                        hwidLimit:ClientSortRecord.limitValue(row.raw["limitHwid"].optionalNumber),
+                                        access:accessSortRank(row,now:now))
+            entries.append((row,record))
         }
+        entries.sort {ClientSortRecord.less($0.sort,$1.sort,key:key,descending:descending)}
+        let rows=entries.map{$0.row}
         filtered=rows.count
         page=min(max(1,page),max(1,(filtered+pageSize-1)/pageSize))
         clients=Array(rows.dropFirst((page-1)*pageSize).prefix(pageSize))
@@ -452,8 +532,8 @@ import AppKit
     func refreshInbounds(reportErrors:Bool=true) async {
         guard let api=api, connected else { return }
         let mark=generation
-        do { let rows=try await api.inbounds(); if generation == mark { inbounds=rows } }
-        catch { if reportErrors && generation == mark && !Task.isCancelled { self.error=error.localizedDescription } }
+        do { let rows=try await api.inbounds(); if generation == mark { inbounds=rows; if clientSortKey == .inbounds {renderClientPage()} } }
+        catch { if reportErrors && generation == mark && !Task.isCancelled { self.error=panelErrorMessage(error) } }
     }
     func refreshSection() async {
         guard let api=api, connected, !serverOperationActive else { return }
@@ -476,9 +556,9 @@ import AppKit
                     form:[.init(name:"level",value:""),.init(name:"syslog",value:"false")])
                 if generation == mark { logs=result.array.map(\.text) }
             case .xray: await refreshStatus()
-            case .vpn,.settings,.updates,.data: break
+            case .ssh,.vpn,.settings,.updates,.data: break
             }
-        } catch { if mark == generation && !Task.isCancelled { self.error=error.localizedDescription } }
+        } catch { if mark == generation && !Task.isCancelled { self.error=panelErrorMessage(error) } }
     }
     func mutate(_ path: [String], body: JSONValue? = nil, query: [URLQueryItem] = []) async -> Bool {
         guard let api=api, connected, !serverOperationActive else { return false }
@@ -490,7 +570,7 @@ import AppKit
             notice="Изменения сохранены."
             await refreshSection()
             return true
-        } catch { if mark == generation { self.error=error.localizedDescription }; return false }
+        } catch { if mark == generation { self.error=panelErrorMessage(error) }; return false }
     }
     func getLinks(email: String) async -> [String] {
         guard let api=api, connected else { return [] }
@@ -498,7 +578,7 @@ import AppKit
         do {
             let result=try await api.get(["panel","api","clients","links",email])
             return mark == generation ? result.array.map(\.text) : []
-        } catch { if mark == generation { self.error=error.localizedDescription }; return [] }
+        } catch { if mark == generation { self.error=panelErrorMessage(error) }; return [] }
     }
 }
 struct MetricPoint: Identifiable {

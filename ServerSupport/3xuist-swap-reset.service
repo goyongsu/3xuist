@@ -1,0 +1,18 @@
+[Unit]
+Description=3xuist guarded one-shot swap cycle
+ConditionPathExists=/swapfile
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+RuntimeDirectory=3xuist-swap-reset
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/3xuist-swap-worker.py reset
+ExecStopPost=/usr/bin/python3 -I /usr/local/libexec/3xuist-swap-worker.py restore
+TimeoutStartSec=90
+TimeoutStopSec=45
+StandardOutput=journal
+StandardError=journal

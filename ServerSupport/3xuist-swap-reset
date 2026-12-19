@@ -1,0 +1,18 @@
+#!/bin/sh
+# Exact no-argument sudo entry point; no shell or arbitrary systemctl access.
+set -eu
+[ "$#" -eq 0 ] || exit 64
+[ "$(/usr/bin/id -u)" -eq 0 ] || exit 77
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+# Reject a skipped Condition or an unexpected service state. A successful
+# systemctl start alone is insufficient to confirm execution.
+if ! /usr/bin/systemctl start 3xuist-swap-reset.service; then
+    echo "Guard refused or reset failed; see server journal." >&2
+    exit 1
+fi
+[ "$(/usr/bin/systemctl show -p ConditionResult --value 3xuist-swap-reset.service)" = yes ] || exit 1
+[ "$(/usr/bin/systemctl show -p Result --value 3xuist-swap-reset.service)" = success ] || exit 1
+[ "$(/usr/bin/systemctl show -p ExecMainStatus --value 3xuist-swap-reset.service)" = 0 ] || exit 1
+[ ! -e /run/3xuist-swap-reset/restore ] || exit 1
+/usr/bin/awk '$1=="/swapfile" && $2=="file" {active=1} END {exit !active}' /proc/swaps
+echo "3XUIST_SWAP_RESET_OK"

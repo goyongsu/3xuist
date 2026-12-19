@@ -66,7 +66,7 @@ import Charts
             ResourceCard(title:"Память",icon:"memorychip",value:ratio(s["mem"]),detail:usage(s["mem"]),
                          samples:store.points(.mem),range:store.historyRange,compact:compact)
             ResourceCard(title:"Подкачка",icon:"arrow.left.arrow.right",value:ratio(s["swap"]),detail:usage(s["swap"]),
-                         samples:store.points(.swap),range:store.historyRange,compact:compact)
+                         samples:store.points(.swap),range:store.historyRange,compact:compact,action:{store.section = .ssh})
             ResourceCard(title:"Диск",icon:"internaldrive",value:ratio(s["disk"]),detail:usage(s["disk"]),
                          samples:store.points(.diskUsage),range:store.historyRange,compact:compact)
         }.frame(maxHeight:.infinity)
@@ -246,9 +246,16 @@ private func chartDomain(_ range:DashboardRange,_ points:[MetricPoint])->ClosedR
     let samples:[MetricPoint]
     let range:DashboardRange
     let compact:Bool
+    var action:(()->Void)? = nil
     var body:some View {
         VStack(alignment:.leading,spacing:compact ? 3:6) {
-            Label(title,systemImage:icon).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            HStack(spacing:4) {
+                Label(title,systemImage:icon).font(.subheadline.weight(.medium)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                if let action {
+                    Spacer(minLength:0)
+                    Button(action:action){Image(systemName:"ellipsis.circle")}.buttonStyle(.borderless).help("Диагностика и управление подкачкой через SSH")
+                }
+            }
             Text(percent(value)).font(.system(size:compact ? 23:29,weight:.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
             Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
             HStack(spacing:4) {

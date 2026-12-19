@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum AppVersion {
-    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.1.4"
+    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.1.5"
     static let releaseChannel = "alpha"
     static var display: String { releaseChannel.isEmpty ? current : current + " " + releaseChannel }
     // Numeric version first, then stable > rc > beta > alpha. Unknown tags

@@ -119,7 +119,7 @@ struct ClientRow: Identifiable {
     var trafficUp:Double? { raw["traffic"]["up"].optionalNumber }
     var trafficDown:Double? { raw["traffic"]["down"].optionalNumber }
     var trafficTotal:Double? {
-        guard let up=trafficUp,let down=trafficDown,up>=0,down>=0 else{return nil}
+        guard let up=trafficUp,let down=trafficDown,up.isFinite,down.isFinite,up>=0,down>=0,(up+down).isFinite else{return nil}
         return up+down
     }
     var used: Double { trafficTotal ?? 0 }
@@ -140,17 +140,17 @@ struct InboundRow: Identifiable {
     var port: Int { raw["port"].int }
 }
 enum Section: String, CaseIterable, Identifiable {
-    case dashboard, clients, inbounds, groups, nodes, logs, xray, vpn, updates, data, settings
+    case dashboard, clients, inbounds, groups, nodes, logs, xray, ssh, vpn, updates, data, settings
     var id: String { rawValue }
     var title: String { switch self {
     case .dashboard: return "Дашборд"; case .clients: return "Клиенты"; case .inbounds: return "Inbounds"
     case .groups: return "Группы"; case .nodes: return "Ноды"; case .logs: return "Логи"
-    case .xray: return "Xray"; case .vpn: return "VPN"; case .updates: return "Обновления"; case .data: return "Данные и копии"; case .settings: return "Настройки"
+    case .xray: return "Xray"; case .ssh: return "Сервер · SSH"; case .vpn: return "VPN"; case .updates: return "Обновления"; case .data: return "Данные и копии"; case .settings: return "Настройки"
     } }
     var symbol: String { switch self {
     case .dashboard: return "square.grid.2x2"; case .clients: return "person.2"; case .inbounds: return "arrow.left.arrow.right"
     case .groups: return "folder"; case .nodes: return "server.rack"; case .logs: return "doc.text"
-    case .xray: return "cpu"; case .vpn: return "shield.lefthalf.filled"; case .updates: return "arrow.down.circle"; case .data: return "externaldrive"; case .settings: return "gearshape"
+    case .xray: return "cpu"; case .ssh: return "terminal"; case .vpn: return "shield.lefthalf.filled"; case .updates: return "arrow.down.circle"; case .data: return "externaldrive"; case .settings: return "gearshape"
     } }
 }
 func bytes(_ n: Double) -> String {

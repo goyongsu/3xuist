@@ -1,0 +1,305 @@
+import SwiftUI
+import AppKit
+
+struct SSHObservation {
+    let report: SSHReport
+    let time: Date
+}
+struct SSHOperationLog: Identifiable {
+    let id=UUID()
+    let time=Date()
+    let message: String
+}
+
+@MainActor extension AppStore {
+    func sshConfiguration(_ profile: ServerProfile) -> SSHConfiguration? {
+        guard let config=sshConfigurations[profile.id], config.panelAddress==profile.baseURL?.absoluteString,config.valid else{return nil}
+        return config
+    }
+    func saveSSH(_ config: SSHConfiguration, profile: ServerProfile) throws {
+        guard let existing=profiles.first(where:{$0.id==profile.id}),existing.baseURL==profile.baseURL,
+              !sshBusy.contains(profile.id),!serverOperations.contains(profile.id),config.valid else {
+            throw SSHFailure.message("Проверьте параметры или дождитесь окончания операции.")
+        }
+        var copy=config;copy.panelAddress=profile.baseURL?.absoluteString ?? ""
+        sshConfigurations[profile.id]=copy
+        sshReports.removeValue(forKey:profile.id)
+        sshLog(profile.id,"SSH-параметры сохранены. Сначала выполните диагностику.")
+    }
+    func sshLog(_ id:UUID,_ message:String) {
+        guard profiles.contains(where:{$0.id==id}) else{return}
+        var items=sshLogs[id] ?? []
+        items.insert(SSHOperationLog(message:message),at:0)
+        sshLogs[id]=Array(items.prefix(30))
+    }
+    func diagnoseSSH(_ profile:ServerProfile) async {
+        let id=profile.id
+        guard selectedID==id,let config=sshConfiguration(profile),!sshBusy.contains(id),!serverOperations.contains(id) else {return}
+        sshBusy.insert(id)
+        sshReports.removeValue(forKey:id)
+        defer {sshBusy.remove(id)}
+        do {
+            let report=try await SSHTransport.diagnostic(config)
+            guard let current=profiles.first(where:{$0.id==id}),sshConfiguration(current)==config else{return}
+            sshReports[id]=SSHObservation(report:report,time:Date())
+            sshLog(id,"SSH-диагностика получена. Данные не изменены.")
+        } catch {sshLog(id,error.localizedDescription)}
+    }
+    func resetSwap(_ profile:ServerProfile) async {
+        let id=profile.id
+        guard selectedID==id,let config=sshConfiguration(profile),config.user != "root",
+              let prior=sshReports[id],prior.report.blockReason==nil,
+              Date().timeIntervalSince(prior.time)<60,!sshBusy.contains(id),beginSSHOperation(id) else {
+            sshLog(id,"Очистка не запущена. Выполните свежую диагностику и проверьте состояние.")
+            return
+        }
+        sshBusy.insert(id)
+        defer {sshBusy.remove(id);endServerOperation(id)}
+        sshLog(id,"Повторная проверка памяти перед очисткой…")
+        do {
+            let fresh=try await SSHTransport.diagnostic(config)
+            sshReports[id]=SSHObservation(report:fresh,time:Date())
+            if let reason=fresh.blockReason {sshLog(id,"Операция отменена: "+reason);return}
+            guard selectedID==id,let current=profiles.first(where:{$0.id==id}),sshConfiguration(current)==config else {
+                sshLog(id,"Операция отменена: выбран другой сервер.");return
+            }
+            sshLog(id,"Запрос к ограниченной службе systemd. Не запускайте повторно.")
+            // Once launched, systemd continues independently of the SSH connection.
+            do {
+                try await SSHTransport.reset(config)
+                let after=try await SSHTransport.diagnostic(config)
+                sshReports[id]=SSHObservation(report:after,time:Date())
+                if after.swaps.contains(where:{$0.path=="/swapfile" && $0.kind=="file"}), after.unitState=="inactive", after.unitResult=="success" {
+                    sshLog(id,"Служба подтвердила завершение. Swap активен. Использовано: "+bytes(Double(after.swapUsed)*1024)+".")
+                } else {
+                    sshLog(id,"ВНИМАНИЕ: состояние swap не подтверждено. Проверьте сервер вручную.")
+                }
+            } catch {
+                sshReports.removeValue(forKey:id)
+                sshLog(id,"Результат не подтверждён: "+error.localizedDescription+" Проверьте состояние службы и swap; не повторяйте вслепую.")
+            }
+        } catch {
+            sshReports.removeValue(forKey:id)
+            sshLog(id,"Проверка не завершена; очистка не запущена. "+error.localizedDescription)
+        }
+        if selectedID==id,connected {await refreshStatus()}
+    }
+}
+
+@MainActor struct SSHManagementView: View {
+    @EnvironmentObject var store:AppStore
+    @State private var editing=false
+    @State private var confirmation:ServerProfile?
+    var body:some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:14) {
+                if let profile=store.selected {
+                    header(profile)
+                    if let config=store.sshConfiguration(profile) {
+                        connectionCard(profile,config:config)
+                        if let observation=store.sshReports[profile.id] {
+                            reportCards(profile,observation:observation)
+                        }
+                        operationLog(profile)
+                    } else {
+                        VStack(alignment:.leading,spacing:12) {
+                            Label("SSH не настроен",systemImage:"terminal").font(.headline)
+                            Text("Подключите SSH для диагностики памяти и процессов. Работа панели через HTTPS не изменится.").foregroundStyle(.secondary)
+                            Button("Настроить SSH…"){editing=true}.buttonStyle(.borderedProminent)
+                        }.panelCard()
+                    }
+                    Text("Для чтения метрик достаточно обычного SSH-ключа. Очистка требует отдельного серверного помощника; инструкции в документации проекта.").font(.caption).foregroundStyle(.secondary)
+                    Link("Инструкция по SSH",destination:URL(string:"https://github.com/goyongsu/3xuist/blob/main/Documentation/SSH.ru.md")!)
+                } else {
+                    ContentUnavailableView("Выберите сервер",systemImage:"server.rack",description:Text("Настройки SSH хранятся отдельно для каждой панели."))
+                }
+            }.padding(20)
+        }
+        .sheet(isPresented:$editing) {
+            if let profile=store.selected {
+                SSHProfileEditor(profile:profile,config:store.sshConfiguration(profile) ?? initialConfig(profile))
+            }
+        }
+        .alert("Очистить файл подкачки?",isPresented:Binding(get:{confirmation != nil},set:{if !$0{confirmation=nil}})) {
+            Button("Отмена",role:.cancel){confirmation=nil}
+            Button("Начать очистку",role:.destructive){
+                if let profile=confirmation {confirmation=nil;Task{await store.resetSwap(profile)}}
+            }
+        } message:{
+            Text("Сервер «"+(confirmation?.name ?? "")+"». Перед операцией память будет проверена повторно. Возможны задержки и разрыв связи; очистка не устраняет причину роста памяти. Служба восстановит /swapfile при возможности.")
+        }
+    }
+    private func initialConfig(_ profile:ServerProfile)->SSHConfiguration {
+        var config=SSHConfiguration()
+        config.host=profile.baseURL?.host ?? ""
+        return config
+    }
+    private func header(_ profile:ServerProfile)->some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text("Управление сервером").font(.title2.weight(.semibold))
+            Text(profile.name+" · SSH").foregroundStyle(.secondary)
+        }
+    }
+    private func connectionCard(_ profile:ServerProfile,config:SSHConfiguration)->some View {
+        let busy=store.sshBusy.contains(profile.id)
+        return VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Label("SSH-подключение",systemImage:"terminal").font(.headline)
+                Spacer()
+                Button("Настроить…"){editing=true}.disabled(busy || store.serverOperations.contains(profile.id))
+            }
+            Text(config.destination).font(.system(.body,design:.monospaced)).textSelection(.enabled)
+            HStack {
+                Button {Task{await store.diagnoseSSH(profile)}} label: {Label("Диагностика",systemImage:"waveform.path.ecg")}
+                    .buttonStyle(.borderedProminent).disabled(busy || store.serverOperations.contains(profile.id))
+                if busy {ProgressView().controlSize(.small);Text("Выполняется…").font(.caption).foregroundStyle(.secondary)}
+                Spacer()
+            }
+        }.panelCard()
+    }
+    private func reportCards(_ profile:ServerProfile,observation:SSHObservation)->some View {
+        let r=observation.report
+        return VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Label("Память",systemImage:"memorychip").font(.headline)
+                Spacer()
+                Text(observation.time.formatted(date:.omitted,time:.standard)).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing:12) {
+                metric("Доступная RAM",kiB(r.available),detail:"Из "+kiB(r.total),tint:.primary)
+                metric("Подкачка",r.swapTotal>0 ? percent(Double(r.swapUsed)*100/Double(r.swapTotal)):"—",detail:kiB(r.swapUsed)+" / "+kiB(r.swapTotal),tint:.accentColor)
+            }
+            HStack(spacing:12) {
+                metric("Чтение swap",rateText(r.swapIn),detail:"Среднее за 1,5 с",tint:.primary)
+                metric("Запись swap",rateText(r.swapOut),detail:"Среднее за 1,5 с",tint:.primary)
+            }
+            HStack(spacing:12) {
+                metric("PSI · some",percent(r.psiSome),detail:"Последние 10 с",tint:.primary)
+                metric("PSI · full",percent(r.psiFull),detail:"Последние 10 с",tint:.primary)
+                metric("Swappiness",r.swappiness.map{String($0)} ?? "—",detail:"Текущее значение",tint:.primary)
+            }
+            swapControls(profile,observation:observation)
+            processCard(r)
+        }
+    }
+    private func metric(_ title:String,_ value:String,detail:String,tint:Color)->some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title2.weight(.semibold)).foregroundStyle(tint).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            Text(detail).font(.caption2).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity,alignment:.leading).panelCard()
+    }
+    private func swapControls(_ profile:ServerProfile,observation:SSHObservation)->some View {
+        let report=observation.report
+        return TimelineView(.periodic(from:Date(),by:5)) { timeline in
+            let stale=timeline.date.timeIntervalSince(observation.time)>=60
+            let reason=stale ? "Диагностика устарела, обновите показатели.":report.blockReason
+            VStack(alignment:.leading,spacing:10) {
+                HStack {
+                    Label("Подкачка · управление",systemImage:"arrow.left.arrow.right").font(.headline)
+                    Spacer()
+                    Button("Очистить…"){confirmation=profile}.disabled(reason != nil || store.sshBusy.contains(profile.id) || store.serverOperations.contains(profile.id) || store.panelUpdateRuns[profile.id] != nil || store.busy)
+                }
+                ForEach(report.swaps) { swap in
+                    HStack {Text(swap.path).font(.caption.monospaced());Spacer();Text(kiB(swap.usedKiB)+" / "+kiB(swap.sizeKiB)).font(.caption.monospacedDigit())}
+                }
+                if report.swaps.isEmpty {Text("Активных областей swap нет.").font(.caption)}
+                LabeledContent("Необходимый запас RAM",value:kiB(report.required)).font(.caption)
+                LabeledContent("Помощник",value:report.helperReady ? report.unitState:"Не настроен").font(.caption)
+                Text(reason ?? "Предварительные проверки пройдены. Сервер повторит их перед операцией.").font(.caption).foregroundStyle(.secondary)
+            }.panelCard()
+        }
+    }
+    private func processCard(_ report:SSHReport)->some View {
+        let rows=report.processes.sorted{a,b in
+            if a.isService != b.isService {return a.isService}
+            return a.rssKiB>b.rssKiB
+        }
+        return VStack(alignment:.leading,spacing:8) {
+            Label("Процессы",systemImage:"cpu").font(.headline)
+            HStack {
+                Text("Процесс").frame(maxWidth:.infinity,alignment:.leading)
+                Text("RSS").frame(width:85,alignment:.trailing)
+                Text("Swap").frame(width:85,alignment:.trailing)
+                Text("Потоки").frame(width:60,alignment:.trailing)
+            }.font(.caption).foregroundStyle(.secondary)
+            Divider()
+            ForEach(rows) {p in
+                HStack {
+                    VStack(alignment:.leading,spacing:3) {
+                        Text(p.name).font(.callout.weight(p.isService ? .semibold:.regular)).lineLimit(1)
+                        Text("PID "+String(p.pid)).font(.caption2).foregroundStyle(.secondary)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    Text(kiB(p.rssKiB)).frame(width:85,alignment:.trailing)
+                    Text(p.swapKiB.map(kiB) ?? "—").frame(width:85,alignment:.trailing)
+                    Text(p.threads.map{String($0)} ?? "—").frame(width:60,alignment:.trailing)
+                }.font(.caption.monospacedDigit())
+                if p.id != rows.last?.id {Divider().opacity(0.5)}
+            }
+            Text("Показаны крупнейшие доступные процессы и Xray/3x-ui. RSS включает общие страницы; значения не суммируются. Права ОС могут ограничивать видимость.").font(.caption2).foregroundStyle(.secondary)
+        }.panelCard()
+    }
+    private func operationLog(_ profile:ServerProfile)->some View {
+        VStack(alignment:.leading,spacing:7) {
+            Label("Журнал SSH",systemImage:"list.bullet.rectangle").font(.headline)
+            ForEach(store.sshLogs[profile.id] ?? []) { entry in
+                VStack(alignment:.leading,spacing:4) {
+                    Text(entry.time.formatted(date:.omitted,time:.standard)).font(.caption2).foregroundStyle(.secondary)
+                    Text(entry.message).font(.caption).textSelection(.enabled)
+                }
+                Divider()
+            }
+            if (store.sshLogs[profile.id] ?? []).isEmpty {Text("Операций пока нет.").font(.caption).foregroundStyle(.secondary)}
+        }.panelCard()
+    }
+    private func kiB(_ value:Int64)->String {bytes(Double(value)*1024)}
+    private func rateText(_ value:Double?)->String {value.map{bytes($0)+"/с"} ?? "—"}
+}
+
+@MainActor private struct SSHProfileEditor:View {
+    @EnvironmentObject var store:AppStore
+    @Environment(\.dismiss) private var dismiss
+    let profile:ServerProfile
+    @State var config:SSHConfiguration
+    @State private var error:String?
+    var body: some View {
+        VStack(alignment:.leading,spacing:16) {
+            Text("SSH · "+profile.name).font(.title2.weight(.semibold))
+            Form {
+                TextField("Адрес сервера",text:$config.host)
+                TextField("Порт",value:$config.port,format:.number.grouping(.never))
+                TextField("Пользователь",text:$config.user)
+                HStack {
+                    TextField("Путь к приватному ключу (необязательно)",text:$config.identityPath)
+                    Button("Выбрать…"){chooseKey()}
+                }
+                Text("Используется системный OpenSSH, ключ или SSH-agent. Хост должен быть подтверждён в ~/.ssh/known_hosts через обычный Терминал. Пароль, ключ и passphrase приложение не копирует.").font(.caption).foregroundStyle(.secondary)
+                Text("Для очистки используйте отдельного непривилегированного пользователя и ограниченный помощник. Root допустим для диагностики, но не для очистки.").font(.caption).foregroundStyle(.secondary)
+            }.formStyle(.grouped)
+            if let error {Text(error).font(.caption).foregroundStyle(.orange)}
+            HStack {
+                if store.sshConfiguration(profile) != nil {
+                    Button("Удалить SSH",role:.destructive) {
+                        store.sshConfigurations.removeValue(forKey:profile.id)
+                        store.sshReports.removeValue(forKey:profile.id)
+                        store.sshLogs.removeValue(forKey:profile.id)
+                        dismiss()
+                    }.disabled(store.sshBusy.contains(profile.id) || store.serverOperations.contains(profile.id))
+                }
+                Spacer()
+                Button("Отмена"){dismiss()}
+                Button("Сохранить") {
+                    do {try store.saveSSH(config,profile:profile);dismiss()}
+                    catch {self.error=error.localizedDescription}
+                }.buttonStyle(.borderedProminent).disabled(!config.valid)
+            }
+        }.padding(20).frame(width:560)
+    }
+    private func chooseKey() {
+        let picker=NSOpenPanel()
+        picker.canChooseFiles=true;picker.canChooseDirectories=false;picker.allowsMultipleSelection=false
+        picker.directoryURL=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        picker.showsHiddenFiles=true
+        if picker.runModal()==.OK,let url=picker.url {config.identityPath=url.path}
+    }
+}
