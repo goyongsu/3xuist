@@ -1,107 +1,61 @@
-# 3xuist — сборка и публикация 0.1.3 alpha
+# 3xuist — сборка и публикация 0.1.4 alpha
 
-Версия: `0.1.3-alpha` · тег: `v0.1.3-alpha` · macOS 14+ · Apple Silicon / Intel.
+Версия: `0.1.4-alpha` · тег: `v0.1.4-alpha` · macOS 14+ · Apple Silicon / Intel.
 
-## 1. Проверка и локальная сборка
+## 1. Обновить существующий репозиторий через GitHub Desktop
 
-Распакуйте GitHub-архив. Внутри одна папка `3xuist`, в которой непосредственно лежат `3xuist.xcodeproj`, `Build.command`, `Build-release.command`, `README.md`, `.github`.
-
-Откройте Терминал. Перетащите папку проекта в Терминал после команды `cd ` или, если она находится в Downloads и названа 3xuist:
+Скачайте архив `3xuist-0.1.4-alpha-source.zip` в Downloads. В GitHub Desktop выберите существующий репозиторий 3xuist → Repository → Open in Terminal. Сохраните или закоммитьте свои локальные изменения до копирования. Затем:
 
 ```bash
-cd ~/Downloads/3xuist
-chmod +x Build.command Build-release.command Scripts/build-release.sh
-./Build.command
-```
-
-Это локальная Debug-сборка для текущего Mac с запуском приложения. Для универсального архивного билда:
-
-```bash
-./Build-release.command
-```
-
-В Finder откроется `dist`. При успешной сборке в ней:
-
-- `3xuist-0.1.3-alpha-macOS-universal.zip` — содержит ровно один пакет `3xuist.app`;
-- `3xuist-0.1.3-alpha-macOS-universal.zip.sha256` — контрольная сумма.
-
-Скрипт проверяет версию, bundle ID, наличие обоих архитектурных срезов, ad-hoc подпись и SHA-256. После этого распакуйте архив приложения, запустите его на Mac и пройдите `Documentation/TEST-0.1.3.md`. **Не меняйте bundle ID**, чтобы сохранить идентификатор локальных настроек и Keychain.
-
-Приложение не подписано сертификатом Developer ID и не нотарифицировано. На других Mac Gatekeeper может предупредить о загрузке. Рекомендуйте локальную сборку из исходников; не отключайте системную защиту ради приложения.
-
-## 2. Создание репозитория
-
-1. Откройте https://github.com/new под своим аккаунтом.
-2. Repository name: `3xuist`.
-3. Description: `Native macOS client for managing 3x-ui panels and Xray-core`.
-4. Public, если цель — открытые релизы и проверка обновлений из приложения. Private тоже возможен, но публичная проверка GitHub Releases без токена тогда не сработает.
-5. Если репозиторий новый, оставьте **без** автоматически создаваемых README, .gitignore и LICENSE: они уже есть в архиве.
-6. Нажмите Create repository.
-
-Перед публикацией сравните файлы с исходниками, проверьте лицензию MIT и исключения в .gitignore. Не переносите в репозиторий скачанную спецификацию OpenAPI, рабочие журналы, клиентские бэкапы, адреса серверов, токены, пароли и персональные скриншоты. Их нет в подготовленном архиве.
-
-## 3. Загрузка через Git
-
-Из папки проекта (в которой лежит README и .github), для **нового пустого** репозитория:
-
-```bash
-git init -b main
-git add .
+tmp=$(mktemp -d)
+ditto -x -k "$HOME/Downloads/3xuist-0.1.4-alpha-source.zip" "$tmp" && \
+rsync -av "$tmp/3xuist/" ./ && \
 git status --short
-git commit -m "Initial alpha release v0.1.3"
-git remote add origin https://github.com/goyongsu/3xuist.git
-git push -u origin main
 ```
 
-Используйте GitHub CLI (`gh auth login`) или выбранный вами способ входа, если требуется авторизация. Не вводите пароль/токен в командную строку URL.
+Скрытые файлы `.github` попадут в корень репозитория, `.git` не затрагивается, файлы не удаляются. Проверьте Changes в GitHub Desktop, коммит `Add app update center and traffic highlights`, Push origin. Не выполняйте force push.
 
-Если репозиторий уже существует и содержит коммиты, не выполняйте force push: клонируйте его, перенесите содержимое папки проекта в рабочую папку клона, проверьте изменения `git status` и сделайте обычный коммит.
+## 2. Сборка
 
-**Важно:** в корне репозитория должны быть `README.md`, `3xuist.xcodeproj`, `Sources/`, `.github/workflows/build-macos.yml`. Не загружайте папку 3xuist вторым уровнем внутрь репозитория. Скрытые файлы .github и .gitignore должны попасть в коммит. Не коммитьте `dist/` и `.build-release/`.
+В Xcode откройте `3xuist.xcodeproj`; или выполните `./Build.command` в корне. Для универсального приложения — `./Build-release.command`. В CI используется `macos-26-intel` и автоматически выбирается самый новый установленный стабильный Xcode 26+; изначально подтверждён Xcode 26.6. Workflow проверяет структуру проекта, тестирует центр обновлений и собирает Universal ZIP с SHA-256. После push дождитесь зелёного статуса Actions → Build macOS Universal. Скачайте `3xuist-macOS-universal` из Artifacts, распакуйте внешний архив.
 
-## 4. Сборка GitHub Actions
+Внутри находятся:
 
-1. Откройте вкладку **Actions** репозитория.
-2. Выберите **Build macOS Universal**. Workflow автоматически запускается после push в main; для ручного запуска выберите **Run workflow → main → Run workflow**.
-3. Откройте нужный запуск, дождитесь зелёного статуса. В случае ошибки откройте шаг **Build and verify Universal release** и скопируйте только обезличенный текст ошибки.
-4. Внизу Summary → Artifacts скачайте `3xuist-macOS-universal`. Распакуйте внешний архив артефакта, внутри — ZIP самого приложения и файл SHA-256. Именно внутренний ZIP нужно прикрепить к релизу.
+- `3xuist-0.1.4-alpha-macOS-universal.zip`;
+- `3xuist-0.1.4-alpha-macOS-universal.zip.sha256`.
 
-GitHub Actions настроен на `macos-15-intel`, универсальную сборку и актуальные major-версии checkout/upload-artifact. Никаких токенов панели или учётных данных Apple для текущего ad-hoc билда не требуется. Вручную проверьте наличие доступного раннера и квоты Actions; при очереди можно использовать локальный билд из `dist`.
-
-## 5. Тег и Release
-
-После проверки коммита, на котором собран работающий билд:
+В папке с ними выполните:
 
 ```bash
-git tag -a v0.1.3-alpha -m "3xuist 0.1.3 alpha"
-git push origin v0.1.3-alpha
+shasum -a 256 -c 3xuist-0.1.4-alpha-macOS-universal.zip.sha256
 ```
 
-Workflow запустится на теге и проверит совпадение VERSION. Можно скачать артефакт этого конкретного запуска, чтобы ZIP соответствовал тегу.
+Пройдите `Documentation/TEST-0.1.4.md` на Mac. Не меняйте bundle ID `ru.koensu.3xuist`. Универсальный билд подписан ad-hoc, не подписан Developer ID и не нотарифицирован; рекомендуйте локальную сборку из исходников, не отключайте системную защиту.
 
-В каталоге с ZIP проверьте контрольную сумму:
+## 3. Публикация
+
+В GitHub Desktop, History → контекстное меню проверенного коммита → Create Tag `v0.1.4-alpha` → Push tag (или Push origin). Альтернатива через терминал:
+
 ```bash
-shasum -a 256 -c 3xuist-0.1.3-alpha-macOS-universal.zip.sha256
+git tag -a v0.1.4-alpha -m "3xuist 0.1.4 alpha"
+git push origin v0.1.4-alpha
 ```
 
-Затем в GitHub: **Releases → Draft a new release**.
-- Choose a tag: `v0.1.3-alpha`.
-- Release title: `3xuist 0.1.3 alpha`.
-- Description: вставьте текст из `Documentation/RELEASE-NOTES-0.1.3-alpha.md`.
-- Прикрепите ZIP приложения и SHA-256, а не внешний архив GitHub Actions. GitHub добавит Source code автоматически.
-- Отметьте **This is a pre-release**. Сохраните черновик, проверьте содержание и нажмите Publish release только после проверки приложения.
+После успешного запуска Actions на теге откройте GitHub → Releases → Draft a new release. Выберите тег `v0.1.4-alpha`, название `3xuist 0.1.4 alpha`, описание из `Documentation/RELEASE-NOTES-0.1.4-alpha.md`. Прикрепите три файла с точными именами:
 
-## 6. Проверка обновлений
+- `3xuist-0.1.4-alpha-source.zip` (этот архив исходников);
+- `3xuist-0.1.4-alpha-macOS-universal.zip`;
+- `3xuist-0.1.4-alpha-macOS-universal.zip.sha256`.
 
-После публикации релиза перейдите в 3xuist → Обновления. В поле GitHub-репозитория должно быть `goyongsu/3xuist` (можно изменить).
-Нажмите «Проверить»: текущая версия 0.1.3 alpha не должна считать этот же релиз обновлением; более старые версии должны увидеть новый релиз, если указывают тот же репозиторий.
+GitHub генерирует также Source code (zip/tar.gz), но центр обновлений скачивает только явно прикреплённые release assets. Не добавляйте внешний архив Actions вместо Universal ZIP. Отметьте **This is a pre-release**, опубликуйте после тестирования. Публичный репозиторий нужен для проверки без авторизации.
 
-## 7. Последующие версии
+## 4. Проверить обновление из приложения
 
-При изменениях обновите:
-- VERSION, MARKETING_VERSION и CURRENT_PROJECT_VERSION в Xcode-проекте;
-- User-Agent в PanelAPI.swift и резервное значение AppVersion в Updates.swift;
-- README, CHANGELOG и release notes.
+1. Оставьте существующую копию 0.1.3 до публикации 0.1.4. В старом приложении Обновления → Проверить: должен появиться релиз v0.1.4-alpha. Откройте его и установите новую версию вручную (предпочтительно локальная сборка).
+2. В 0.1.4 откройте Обновления → Обновление приложения… или одноимённый пункт меню приложения. Предварительные релизы включены по умолчанию. Нажмите «Проверить» — текущая версия не считается новой.
+3. История релизов → v0.1.4-alpha → скачайте один из ZIP в тестовую папку; проверьте прогресс, проверку SHA-256 при наличии GitHub digest, Finder и историю. Отмена не должна оставлять частично скачанный файл в выбранной папке. Открытие ZIP не автоматическое.
+4. Когда выйдет следующий релиз, 0.1.4 увидит его в модальном окне; пока его нет, это проверяется тестами выбора версии в CI. Не создавайте фиктивный релиз и не перезаписывайте опубликованный тег ради теста.
 
-Новый тег должен совпадать с VERSION, например v0.1.4-alpha.
-Соберите, протестируйте и опубликуйте новый релиз, не перезаписывая уже опубликованные теги без необходимости.
+## 5. Следующие релизы
+
+Обновите VERSION, MARKETING_VERSION, CURRENT_PROJECT_VERSION, `AppVersion.releaseChannel` и fallback в Updates.swift, User-Agent в PanelAPI.swift, README, CHANGELOG, тест-план и релизные заметки. Тег должен совпасть с VERSION. Для стабильной версии задайте пустой releaseChannel. Бинарная сборка и тесты требуют macOS с Xcode.

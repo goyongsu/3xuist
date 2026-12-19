@@ -19,7 +19,6 @@ private struct LocalBackup:Codable {
     @EnvironmentObject var store:AppStore
     @EnvironmentObject var vpn:VPNProfiles
     @AppStorage("appearance") private var theme:AppTheme = .system
-    @AppStorage("releaseRepository") private var repository="goyongsu/3xuist"
     @AppStorage("clientsShowInbounds") private var showInbounds=true
     @AppStorage("clientsShowExpiry") private var showExpiry=true
     @AppStorage("clientsShowLimits") private var showLimits=true
@@ -61,7 +60,7 @@ private struct LocalBackup:Codable {
                 }.panelCard()
                 VStack(alignment:.leading,spacing:11) {
                     Label("Настройки приложения",systemImage:"doc.zipper").font(.headline)
-                    Text("Экспортирует список панелей, тему, размер страницы, видимость колонок и репозиторий обновлений. Восстановление добавляет недостающие панели, не заменяя текущие профили.").font(.callout).foregroundStyle(.secondary)
+                    Text("Экспортирует список панелей, тему, размер страницы, видимость колонок. Восстановление добавляет недостающие панели, не заменяя текущие профили.").font(.callout).foregroundStyle(.secondary)
                     Text("Файл JSON содержит адреса и логины панелей; храните его в безопасном месте. Пароли, API-токены, cookies и VPN-ссылки не экспортируются.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button{exportSettings()}label:{Label("Экспорт настроек",systemImage:"square.and.arrow.up")}
@@ -95,14 +94,14 @@ private struct LocalBackup:Codable {
             Button("Отмена",role:.cancel){importPreview=nil}
             Button("Импортировать"){applyImport()}
         }message:{
-            Text("Профилей в копии: "+String(importPreview?.profiles.count ?? 0)+". Существующие панели и их авторизация сохранятся; новые профили потребуют входа. Тема, размер страницы, колонки (если сохранены) и репозиторий обновлений будут восстановлены.")
+            Text("Профилей в копии: "+String(importPreview?.profiles.count ?? 0)+". Существующие панели и их авторизация сохранятся; новые профили потребуют входа. Тема, размер страницы, колонки (если сохранены) будут восстановлены.")
         }
     }
     private func exportSettings() {
         do {
             // Profile identities are included as metadata only. Import does
             // not reuse IDs to avoid binding unrelated Keychain secrets.
-            let payload=LocalBackup(schema:1,createdAt:Date(),profiles:store.profiles,appearance:theme.rawValue,pageSize:store.pageSize,releaseRepository:repository,showInbounds:showInbounds,showExpiry:showExpiry,showLimits:showLimits)
+            let payload=LocalBackup(schema:1,createdAt:Date(),profiles:store.profiles,appearance:theme.rawValue,pageSize:store.pageSize,releaseRepository:"goyongsu/3xuist",showInbounds:showInbounds,showExpiry:showExpiry,showLimits:showLimits)
             let encoder=JSONEncoder();encoder.outputFormatting=[.prettyPrinted,.sortedKeys];encoder.dateEncodingStrategy = .iso8601
             let data=try encoder.encode(payload)
             if let url=try save(data,name:"3xuist-settings-"+stamp()+".json",type:.json) {message="Настройки сохранены: "+url.lastPathComponent}
@@ -138,7 +137,6 @@ private struct LocalBackup:Codable {
             }
             theme=AppTheme(rawValue:payload.appearance) ?? .system
             store.pageSize=payload.pageSize;store.page=1;store.renderClientPage()
-            repository=payload.releaseRepository
             if let value=payload.showInbounds {showInbounds=value}
             if let value=payload.showExpiry {showExpiry=value}
             if let value=payload.showLimits {showLimits=value}

@@ -80,7 +80,7 @@ import AppKit
                 .help("Сначала в сети, затем не в сети; по последней активности")
             Text("Клиент").frame(width:columns.client,alignment:.leading)
             if showInbounds {Text("Подключения").frame(width:columns.inbound,alignment:.leading)}
-            Text("Трафик").frame(width:columns.traffic,alignment:.leading)
+            Text("Трафик").padding(.leading,8).frame(width:columns.traffic,alignment:.leading)
             if showExpiry {Text("Срок действия").frame(width:columns.expiry,alignment:.leading)}
             if showLimits {Text("Лимиты").frame(width:columns.limits,alignment:.leading)}
             Text("Статус доступа").frame(width:columns.access,alignment:.leading)
@@ -185,26 +185,46 @@ import AppKit
     }
 
     private func trafficCell(_ c:ClientRow)->some View {
-        VStack(alignment:.leading,spacing:4) {
+        let totalLabel: String = c.trafficTotal.map(clientBytes) ?? "—"
+        let quotaLabel: String = c.limit > 0 ? clientBytes(c.limit) : "∞"
+        let fill: Color = c.quotaExhausted ? .orange : .accentColor
+        return VStack(alignment:.leading,spacing:4) {
             if let total=c.trafficTotal {
-                Text(clientBytes(total)+" / "+(c.limit > 0 ? clientBytes(c.limit):"∞"))
-                    .font(.caption.weight(.medium)).monospacedDigit().lineLimit(1)
-                HStack(spacing:10) {
-                    Label(c.trafficUp.map(clientBytes) ?? "—",systemImage:"arrow.up")
-                        .foregroundStyle(.secondary).help("Отправлено")
-                    Label(c.trafficDown.map(clientBytes) ?? "—",systemImage:"arrow.down")
-                        .foregroundStyle(.secondary).help("Получено")
-                }.font(.caption2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                HStack(alignment:.firstTextBaseline,spacing:4) {
+                    Text(totalLabel)
+                        .font(.system(size:16,weight:.semibold,design:.rounded))
+                        .monospacedDigit().foregroundStyle(fill)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text("/ "+quotaLabel)
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+                }
+                HStack(spacing:8) {
+                    trafficDirection(c.trafficUp,icon:"arrow.up",color:.blue,help:"Отправлено")
+                    trafficDirection(c.trafficDown,icon:"arrow.down",color:.teal,help:"Получено")
+                }
                 if c.limit>0 {
-                    ProgressView(value:min(1,max(0,total/c.limit))).controlSize(.small)
-                        .tint(total>=c.limit ? Color.orange:Color.accentColor)
+                    ProgressView(value:min(1,max(0,total/c.limit)))
+                        .controlSize(.small).tint(fill)
                         .help("Использовано "+String(format:"%.0f%%",total/c.limit*100))
                 }
             } else {
                 Text("Нет данных").font(.caption).foregroundStyle(.secondary)
-                if c.limit>0 {Text("Лимит "+clientBytes(c.limit)).font(.caption2).foregroundStyle(.secondary)}
+                if c.limit>0 {Text("Лимит "+quotaLabel).font(.caption2).foregroundStyle(.secondary)}
             }
-        }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .padding(.vertical,5).padding(.horizontal,8)
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .background(fill.opacity(0.075),in:RoundedRectangle(cornerRadius:7))
+        .help(c.trafficTotal == nil ? "Панель не вернула счётчики трафика" : "Всего: "+totalLabel+" · Лимит: "+quotaLabel)
+    }
+    private func trafficDirection(_ value:Double?,icon:String,color:Color,help:String)->some View {
+        HStack(spacing:3) {
+            Image(systemName:icon).foregroundStyle(color)
+            Text(value.map(clientBytes) ?? "—").foregroundStyle(.primary)
+        }
+        .font(.caption2).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
+        .help(help+": "+(value.map(clientBytes) ?? "—"))
     }
     private func expiryCell(_ c:ClientRow)->some View {
         VStack(alignment:.leading,spacing:4) {
@@ -279,7 +299,7 @@ private struct ClientColumns {
     static let padding:CGFloat=12
     let online:CGFloat=108
     let inbound:CGFloat=145
-    let traffic:CGFloat=186
+    let traffic:CGFloat=210
     let expiry:CGFloat=120
     let limits:CGFloat=83
     let access:CGFloat=118
@@ -287,7 +307,7 @@ private struct ClientColumns {
     let client:CGFloat
     let total:CGFloat
     init(inbounds:Bool,expiry:Bool,limits:Bool,available:CGFloat) {
-        let base:CGFloat=108+186+118+34+2*Self.padding
+        let base:CGFloat=108+210+118+34+2*Self.padding
         let optional:CGFloat=(inbounds ? 145:0)+(expiry ? 120:0)+(limits ? 83:0)
         let count=5+(inbounds ? 1:0)+(expiry ? 1:0)+(limits ? 1:0)
         let fixed=base+optional+CGFloat(count-1)*Self.gap

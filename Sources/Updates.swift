@@ -2,7 +2,9 @@ import SwiftUI
 import AppKit
 
 enum AppVersion {
-    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.1.3"
+    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.1.4"
+    static let releaseChannel = "alpha"
+    static var display: String { releaseChannel.isEmpty ? current : current + " " + releaseChannel }
     // Numeric version first, then stable > rc > beta > alpha. Unknown tags
     // are not treated as an update, e.g. rolling dev builds.
     static func compare(_ a:String,_ b:String)->ComparisonResult? {
@@ -22,11 +24,6 @@ enum AppVersion {
         return x.1.compare(y.1,options:.numeric)
     }
 }
-private struct GitHubRelease:Decodable {
-    let tag_name:String
-    let html_url:URL
-    let draft:Bool
-}
 private struct InstallRequest {
     let profile:ServerProfile
     let version:String?
@@ -37,11 +34,7 @@ private struct InstallRequest {
 }
 @MainActor struct UpdatesView:View {
     @EnvironmentObject var store:AppStore
-    @AppStorage("releaseRepository") private var repository="goyongsu/3xuist"
-    @State private var appRelease:GitHubRelease?
-    @State private var appChecking=false
-    @State private var appMessage="Проверка ещё не выполнялась."
-    @State private var appChecked:Date?
+    @EnvironmentObject var updater:AppUpdateStore
     @State private var panelChecking=false
     @State private var panelInfo:JSONValue = .null
     @State private var panelMessage="Проверьте доступность обновлений."
@@ -66,24 +59,14 @@ private struct InstallRequest {
                     HStack {
                         Label("3xuist",systemImage:"app.badge").font(.headline)
                         Spacer()
-                        Button("Проверить"){Task{await checkApp()}}.disabled(appChecking || repository.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                        if updater.hasNewUpdate { StatusPill(label:"Доступно обновление",tint:.blue) }
+                        Button { updater.show() } label:{Label("Обновление приложения…",systemImage:"arrow.triangle.2.circlepath")}
                     }
-                    LabeledContent("Установлено",value:AppVersion.current+" alpha")
-                    HStack {
-                        TextField("Владелец/репозиторий GitHub",text:$repository).textFieldStyle(.roundedBorder)
-                            .onChange(of:repository){_ in appRelease=nil;appMessage="Проверьте релизы.";appChecked=nil}
-                        if repository.isEmpty {Button("Использовать goyongsu/3xuist"){repository="goyongsu/3xuist"}.buttonStyle(.borderless)}
-                    }
-                    if appChecking {ProgressView().controlSize(.small)}
-                    Text(appMessage).font(.caption).foregroundStyle(.secondary)
-                    if let release=appRelease {
-                        HStack{
-                            Text("Релиз "+release.tag_name).font(.callout)
-                            Spacer()
-                            Button("Открыть релиз"){NSWorkspace.shared.open(release.html_url)}
-                        }
-                    }
-                    checkDate(appChecked)
+                    LabeledContent("Установлено",value:updater.installedLabel)
+                    LabeledContent("Доступная версия",value:updater.available?.tag_name ?? "—")
+                    if updater.checking { ProgressView().controlSize(.small) }
+                    if let error=updater.checkError { Text(error).font(.caption).foregroundStyle(.orange) }
+                    checkDate(updater.lastCheck)
                 }.panelCard()
                 if let p=store.selected,store.connected {
                     Text("Сервер · "+p.name).font(.headline).foregroundStyle(.secondary)
@@ -173,33 +156,6 @@ private struct InstallRequest {
     }
     @ViewBuilder private func checkDate(_ date:Date?)->some View {
         if let date=date {Text("Проверено: "+date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)}
-    }
-    private func checkApp() async {
-        let slug=repository.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard slug.range(of:"^[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+$",options:.regularExpression) != nil,
-              !slug.hasSuffix("/."),!slug.hasSuffix("/.."),
-              let url=URL(string:"https://api.github.com/repos/"+slug+"/releases?per_page=30") else {
-            appMessage="Укажите публичный репозиторий в формате owner/repo.";return
-        }
-        appChecking=true;appRelease=nil
-        defer{appChecking=false}
-        do {
-            var req=URLRequest(url:url);req.timeoutInterval=15
-            req.setValue("application/vnd.github+json",forHTTPHeaderField:"Accept")
-            let(data,response)=try await URLSession.shared.data(for:req)
-            guard slug==repository.trimmingCharacters(in:.whitespacesAndNewlines) else {return}
-            guard let http=response as? HTTPURLResponse else {throw AppError.invalidResponse}
-            if http.statusCode==404 {throw AppError.message("Репозиторий не найден или закрыт. Общедоступных релизов пока нет.")}
-            guard http.statusCode==200 else {throw AppError.http(http.statusCode)}
-            let releases=try JSONDecoder().decode([GitHubRelease].self,from:data)
-            let current=AppVersion.current+"-alpha"
-            let valid=releases.filter{!$0.draft && AppVersion.compare($0.tag_name,current) != nil && $0.html_url.scheme=="https" && $0.html_url.host=="github.com"}
-            let latest=valid.max{AppVersion.compare($0.tag_name,$1.tag_name) == .orderedAscending}
-            appChecked=Date()
-            if let latest=latest,AppVersion.compare(latest.tag_name,current) == .orderedDescending {
-                appRelease=latest;appMessage="Доступно обновление. Скачивание и установка — вручную со страницы релиза."
-            } else {appMessage=latest == nil ? "Опубликованных версионных релизов нет." : "Новых версий нет."}
-        }catch {if slug==repository.trimmingCharacters(in:.whitespacesAndNewlines){appMessage=error.localizedDescription;appChecked=Date()}}
     }
     private func checkXray() async {
         guard let api=store.api,let id=store.selectedID,canOperate else {return}

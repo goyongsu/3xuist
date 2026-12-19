@@ -10,7 +10,7 @@ body:
     id: version
     attributes:
       label: Версия 3xuist
-      placeholder: 0.1.3 alpha
+      placeholder: 0.1.4 alpha
     validations:
       required: true
   - type: input

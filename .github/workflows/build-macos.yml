@@ -66,6 +66,9 @@ jobs:
       - name: Validate source and project
         run: python3 Tests/check_project.py
 
+      - name: Test release selection and archive integrity
+        run: bash Scripts/test-app-update.sh
+
       - name: Build and verify Universal release
         run: bash Scripts/build-release.sh
 

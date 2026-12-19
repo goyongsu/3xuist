@@ -4,17 +4,25 @@ import AppKit
 @main @MainActor struct ThreeXUISTApp: App {
     @StateObject private var store = AppStore()
     @StateObject private var vpn = VPNProfiles()
+    @StateObject private var updater = AppUpdateStore()
     @AppStorage("appearance") private var theme: AppTheme = .system
     var body: some Scene {
         WindowGroup("3xuist") {
             MainView()
                 .environmentObject(store)
                 .environmentObject(vpn)
+                .environmentObject(updater)
                 .preferredColorScheme(theme.colorScheme)
                 .frame(minWidth:900,minHeight:620)
         }
         .defaultSize(width:1120,height:750)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Проверить обновления приложения…") {
+                    updater.show()
+                    Task { await updater.check(force:true) }
+                }
+            }
             CommandGroup(after: .sidebar) {
                 Button("Обновить") { Task { await store.refreshSection() } }.keyboardShortcut("r",modifiers:.command)
                 Button("Дашборд") { store.section = .dashboard }.keyboardShortcut("1",modifiers:.command)
@@ -31,6 +39,7 @@ import AppKit
 @MainActor struct MainView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var vpn: VPNProfiles
+    @EnvironmentObject var updater: AppUpdateStore
     @AppStorage("appearance") var theme: AppTheme = .system
     @State private var profileEditor: ServerProfile?
     @State private var removeProfile: ServerProfile?
@@ -121,6 +130,8 @@ import AppKit
             }
         }
         .task {store.restoreLastSelection()}
+        .task {await updater.automaticChecks()}
+        .sheet(isPresented:$updater.presented) {AppUpdateSheet(updater:updater)}
         .task(id:store.section) { await store.refreshSection() }
         .sheet(item:$profileEditor) { profile in ProfileEditor(profile:profile) }
         .alert("Удалить профиль сервера?",isPresented:Binding(get:{removeProfile != nil},set:{if !$0 {removeProfile=nil}})) {
@@ -249,7 +260,7 @@ import AppKit
                 LabeledContent("Защита",value:"HTTPS · Keychain")
             }
             SwiftUI.Section("О приложении") {
-                LabeledContent("3xuist",value:AppVersion.current+" alpha")
+                LabeledContent("3xuist",value:AppVersion.display)
                 LabeledContent("Целевая версия 3x-ui",value:"3.12.0")
                 Text("Независимый нативный клиент управления панелью. VPN — дополнительный модуль, не требуемый для работы панели.").foregroundStyle(.secondary).font(.caption)
             }

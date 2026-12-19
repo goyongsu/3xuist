@@ -54,6 +54,10 @@ if version:
     assert (root/'Scripts/build-release.sh').exists()
     assert (root/'.github/workflows/build-macos.yml').exists()
     assert f'3xuist/{short}' in (root/'Sources/PanelAPI.swift').read_text()
-    print(f'Release version {version} matches project and API User-Agent.')
+    channel = version.partition("-")[2]
+    assert f'static let releaseChannel = "{channel}"' in (root/"Sources/Updates.swift").read_text()
+    assert (root/"Scripts/test-app-update.sh").exists()
+    assert "Scripts/test-app-update.sh" in (root/".github/workflows/build-macos.yml").read_text()
+    print(f'Release version {version} matches project, API User-Agent and updater channel.')
 print(f'Project and assets: {len(ids)} PBX objects, {len(list((root/"Sources").glob("*.swift")))} Swift files, {len(data["images"])} icon renditions.')
 print('Static checks passed. Compile and runtime behavior require macOS/Xcode.')
