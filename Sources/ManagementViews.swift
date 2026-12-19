@@ -32,7 +32,7 @@ import AppKit
                 Button {reload()} label:{Image(systemName:"magnifyingglass")}.help("Найти")
                 Picker("Статус",selection:$store.filter) {
                     Text("Все").tag("");Text("В сети").tag("online");Text("Активные").tag("active");Text("Отключённые").tag("deactive");Text("Исчерпанные").tag("depleted");Text("Истекающие").tag("expiring")
-                }.labelsHidden().frame(width:145).onChange(of:store.filter){_ in reload()}
+                }.labelsHidden().frame(width:145).onChange(of:store.filter){reload()}
             }
             GeometryReader { proxy in
                 let columns=ClientColumns(inbounds:showInbounds,expiry:showExpiry,limits:showLimits,available:max(0,proxy.size.width-14))
@@ -60,7 +60,7 @@ import AppKit
             HStack {
                 Picker("На странице",selection:$store.pageSize) {
                     ForEach([15,25,50,100,150],id:\.self) {Text(String($0)).tag($0)}
-                }.frame(width:160).onChange(of:store.pageSize){_ in store.page=1;store.renderClientPage()}
+                }.frame(width:160).onChange(of:store.pageSize){store.page=1;store.renderClientPage()}
                 Spacer()
                 Button {store.page=max(1,store.page-1);store.renderClientPage()} label:{Image(systemName:"chevron.left")}.disabled(store.page<=1 || store.busy)
                 Text("\(store.page) / \(pageCount)").font(.caption.monospacedDigit())
@@ -123,19 +123,67 @@ import AppKit
             .frame(minHeight:50)
             .background(Color(nsColor:.controlBackgroundColor),in:RoundedRectangle(cornerRadius:7))
     }
-    private func inboundsCell(_ c:ClientRow)->some View {
-        let items=c.inboundIDs.map {id in
-            let row=store.inbounds.first{$0.id==id}
-            return (name:row.map{$0.title.isEmpty ? "#"+String(id):$0.title} ?? "#"+String(id),
-                    info:row.map{$0.proto+" · :"+String($0.port)} ?? "")
+    // Explicit intermediate values avoid a large tuple/Optional expression in
+    // Swift's type checker (the Xcode 16.4 release build timed out here).
+    private struct InboundDisplay {
+        let name: String
+        let info: String
+
+        var tooltip: String {
+            if info.isEmpty { return name }
+            return name + " (" + info + ")"
         }
-        let title=items.first?.name ?? "—"
-        let subtitle=items.count>1 ? "Ещё "+String(items.count-1)+" · "+(items.first?.info ?? "") : (items.first?.info ?? "")
-        return VStack(alignment:.leading,spacing:4) {
-            Text(title).font(.caption.weight(.medium)).lineLimit(1)
-            if !subtitle.isEmpty {Text(subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)}
-        }.help(items.isEmpty ? "Нет привязанных Inbounds":items.map{$0.name+($0.info.isEmpty ? "":" ("+$0.info+")")}.joined(separator:"\n"))
     }
+
+    private func inboundDisplays(_ client: ClientRow) -> [InboundDisplay] {
+        var items: [InboundDisplay] = []
+        for id in client.inboundIDs {
+            let fallback: String = "#\(id)"
+            let row: InboundRow? = store.inbounds.first(where: { $0.id == id })
+            if let row = row {
+                let name: String = row.title.isEmpty ? fallback : row.title
+                let info: String = "\(row.proto) · :\(row.port)"
+                items.append(InboundDisplay(name: name, info: info))
+            } else {
+                items.append(InboundDisplay(name: fallback, info: ""))
+            }
+        }
+        return items
+    }
+
+    private func inboundsCell(_ client: ClientRow) -> some View {
+        let items: [InboundDisplay] = inboundDisplays(client)
+        let title: String = items.first?.name ?? "—"
+        let firstInfo: String = items.first?.info ?? ""
+        var subtitle: String = firstInfo
+        if items.count > 1 {
+            let additional: Int = items.count - 1
+            subtitle = "Ещё \(additional)"
+            if !firstInfo.isEmpty {
+                subtitle += " · " + firstInfo
+            }
+        }
+        let tooltip: String
+        if items.isEmpty {
+            tooltip = "Нет привязанных Inbounds"
+        } else {
+            let lines: [String] = items.map { $0.tooltip }
+            tooltip = lines.joined(separator: "\n")
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .lineLimit(1)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .help(tooltip)
+    }
+
     private func trafficCell(_ c:ClientRow)->some View {
         VStack(alignment:.leading,spacing:4) {
             if let total=c.trafficTotal {

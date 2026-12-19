@@ -17,14 +17,51 @@ concurrency:
 
 jobs:
   build:
-    # Intel runner builds both slices with the macOS SDK.
-    runs-on: macos-15-intel
+    # Standard Intel runner with the current Xcode 26 toolchain; build both slices.
+    runs-on: macos-26-intel
     timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Select latest installed stable Xcode
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          # Only numerically named release installations; ignore beta/RC paths
+          # and the unversioned Xcode.app default alias.
+          candidates = []
+          for app in Path("/Applications").glob("Xcode_*.app"):
+              match = re.fullmatch(r"Xcode_(\d+)\.(\d+)(?:\.(\d+))?\.app", app.name)
+              if not match:
+                  continue
+              version = tuple(int(part or 0) for part in match.groups())
+              developer = app.resolve() / "Contents" / "Developer"
+              if (developer / "usr" / "bin" / "xcodebuild").is_file():
+                  candidates.append((version, developer))
+
+          if not candidates:
+              raise SystemExit("No stable versioned Xcode installation found on this runner.")
+          version, developer = max(candidates, key=lambda pair: pair[0])
+          if version[0] < 26:
+              raise SystemExit("Xcode 26 or newer required for the CI release toolchain.")
+
+          env = dict(os.environ, DEVELOPER_DIR=str(developer))
+          print(f"Selected Xcode {'.'.join(map(str, version))}: {developer}", flush=True)
+          subprocess.run(["/usr/bin/xcodebuild", "-version"], env=env, check=True)
+          subprocess.run(["/usr/bin/xcrun", "--sdk", "macosx", "--show-sdk-version"], env=env, check=True)
+
+          # The same explicitly selected toolchain is used in every subsequent step.
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as file:
+              file.write(f"DEVELOPER_DIR={developer}\n")
+          PY
 
       - name: Validate source and project
         run: python3 Tests/check_project.py
