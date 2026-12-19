@@ -1,0 +1,25 @@
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+*.xcarchive
+
+# Local build products & personal/server data
+.build-release/
+dist/
+*.app/
+*.zip
+*.dmg
+*.db
+*.db-wal
+*.db-shm
+*.dump
+.env
+.env.*
+*.pem
+*.p12
+*.mobileprovision
+*openapi.json
+*settings-*.json
+*.log

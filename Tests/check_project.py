@@ -1,0 +1,59 @@
+"""Static checks, not a substitute for Xcode compilation or live API testing.
+Usage: python3 Tests/check_project.py [path-to-openapi.json]
+"""
+import json,re,struct,sys,xml.etree.ElementTree as ET
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+pbx=(root/'3xuist.xcodeproj/project.pbxproj').read_text()
+# Project reference graph: every object has a definition, and each Swift file is included.
+ids=set(re.findall(r'^\s*([A-F0-9]{24}) = \{',pbx,re.M))
+refs=set(re.findall(r'\b[A-F0-9]{24}\b',pbx))
+assert len(ids)>20 and refs<=ids,(len(ids),refs-ids)
+for f in (root/'Sources').glob('*.swift'):
+    assert f'path = "{f.name}"' in pbx,f.name
+    assert f.stat().st_size>100
+    file_ref=re.search(r'([A-F0-9]{24}) = \{ isa = PBXFileReference;[^\n]*path = "'+re.escape(f.name)+r'"',pbx).group(1)
+    build_ref=re.search(r'([A-F0-9]{24}) = \{ isa = PBXBuildFile; fileRef = '+file_ref,pbx).group(1)
+    phase=next(line for line in pbx.splitlines() if "isa = PBXSourcesBuildPhase" in line)
+    assert build_ref in phase,f.name
+assert 'PRODUCT_BUNDLE_IDENTIFIER = ru.koensu.3xuist' in pbx
+assert not any("store.demo" in f.read_text() or "loadDemo(" in f.read_text() for f in (root/'Sources').glob('*.swift'))
+scheme=ET.parse(root/'3xuist.xcodeproj/xcshareddata/xcschemes/3xuist.xcscheme')
+for ref in scheme.findall('.//BuildableReference'):
+    assert ref.attrib['BlueprintIdentifier'] in ids
+assets=root/'Assets.xcassets/AppIcon.appiconset'
+data=json.loads((assets/'Contents.json').read_text())
+for icon in data['images']:
+    d=(assets/icon['filename']).read_bytes()
+    assert d.startswith(b'\x89PNG\r\n\x1a\n')
+    w,h=struct.unpack('>II',d[16:24])
+    assert w==h==int(icon['size'].split('x')[0])*int(icon['scale'][0]),icon
+required={
+    '/login':'post','/csrf-token':'get','/panel/api/server/status':'get',
+    '/panel/api/clients/list/paged':'get','/panel/api/clients/onlines':'post',
+    '/panel/api/server/overviewHistory/{bucket}':'get','/panel/api/clients/add':'post',
+    '/panel/api/clients/update/{email}':'post','/panel/api/clients/resetTraffic/{email}':'post',
+    '/panel/api/clients/del/{email}':'post','/panel/api/clients/links/{email}':'get',
+    '/panel/api/inbounds/list':'get','/panel/api/inbounds/setEnable/{id}':'post',
+    '/panel/api/clients/groups':'get','/panel/api/nodes/list':'get',
+    '/panel/api/server/logs/{count}':'post','/panel/api/server/stopXrayService':'post',
+    '/panel/api/server/restartXrayService':'post','/panel/api/server/getDb':'get',
+    '/panel/api/clients/lastOnline':'post','/panel/api/server/getXrayVersion':'get',
+    '/panel/api/server/getPanelUpdateInfo':'get','/panel/api/server/installXray/{version}':'post',
+    '/panel/api/server/updatePanel':'post','/panel/api/server/getUpdateStatus':'get'
+}
+if len(sys.argv)>1:
+    spec=json.loads(Path(sys.argv[1]).read_text())
+    for path,method in required.items():assert method in spec['paths'].get(path,{}),(path,method)
+    print(f'API contract: {len(required)} route/method pairs match supplied spec.')
+version=(root/'VERSION').read_text().strip() if (root/'VERSION').exists() else None
+if version:
+    short=version.split('-')[0]
+    assert re.fullmatch(r'\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?',version)
+    assert set(re.findall(r'MARKETING_VERSION = ([^;]+);',pbx))=={short}
+    assert (root/'Scripts/build-release.sh').exists()
+    assert (root/'.github/workflows/build-macos.yml').exists()
+    assert f'3xuist/{short}' in (root/'Sources/PanelAPI.swift').read_text()
+    print(f'Release version {version} matches project and API User-Agent.')
+print(f'Project and assets: {len(ids)} PBX objects, {len(list((root/"Sources").glob("*.swift")))} Swift files, {len(data["images"])} icon renditions.')
+print('Static checks passed. Compile and runtime behavior require macOS/Xcode.')

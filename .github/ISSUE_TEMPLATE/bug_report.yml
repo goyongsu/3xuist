@@ -1,0 +1,34 @@
+name: Bug report
+description: Сообщить об ошибке 3xuist
+title: "[Bug]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Не прикладывайте токены, пароли, base path, адреса серверов, базу панели или скриншоты с личными данными.
+  - type: input
+    id: version
+    attributes:
+      label: Версия 3xuist
+      placeholder: 0.1.3 alpha
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: macOS, архитектура и версия 3x-ui
+      placeholder: macOS 15, Apple Silicon, 3x-ui 3.12.0
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Как воспроизвести
+      description: Что произошло и что ожидалось?
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи / скриншоты
+      description: Только после удаления чувствительных данных.
