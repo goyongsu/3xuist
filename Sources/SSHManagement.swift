@@ -32,6 +32,21 @@ struct SSHOperationLog: Identifiable {
         items.insert(SSHOperationLog(message:message),at:0)
         sshLogs[id]=Array(items.prefix(30))
     }
+    func checkSSH(_ profile: ServerProfile) async {
+        let id = profile.id
+        guard selectedID == id, let config = sshConfiguration(profile),
+              !sshBusy.contains(id), !serverOperations.contains(id) else { return }
+        sshBusy.insert(id)
+        defer { sshBusy.remove(id) }
+        do {
+            try await SSHTransport.check(config)
+            guard let current = profiles.first(where: { $0.id == id }), sshConfiguration(current) == config else { return }
+            sshLog(id, "SSH-подключение подтверждено. Авторизация по ключу успешна; данные сервера не изменены.")
+        } catch {
+            sshReports.removeValue(forKey: id)
+            sshLog(id, error.localizedDescription)
+        }
+    }
     func diagnoseSSH(_ profile:ServerProfile) async {
         let id=profile.id
         guard selectedID==id,let config=sshConfiguration(profile),!sshBusy.contains(id),!serverOperations.contains(id) else {return}
@@ -149,9 +164,15 @@ struct SSHOperationLog: Identifiable {
                 Button("Настроить…"){editing=true}.disabled(busy || store.serverOperations.contains(profile.id))
             }
             Text(config.destination).font(.system(.body,design:.monospaced)).textSelection(.enabled)
+            Label(config.usesKeychain ? "Выбранный ключ · macOS Keychain / SSH-agent" : "SSH-agent / стандартные ключи",
+                  systemImage: config.usesKeychain ? "key.horizontal" : "key")
+                .font(.caption).foregroundStyle(.secondary)
             HStack {
                 Button {Task{await store.diagnoseSSH(profile)}} label: {Label("Диагностика",systemImage:"waveform.path.ecg")}
                     .buttonStyle(.borderedProminent).disabled(busy || store.serverOperations.contains(profile.id))
+                Button {Task{await store.checkSSH(profile)}} label: {Label("Проверить SSH",systemImage:"checkmark.shield")}
+                    .disabled(busy || store.serverOperations.contains(profile.id))
+                    .help("Проверка соединения и авторизации без изменения сервера.")
                 if busy {ProgressView().controlSize(.small);Text("Выполняется…").font(.caption).foregroundStyle(.secondary)}
                 Spacer()
             }
@@ -204,8 +225,17 @@ struct SSHOperationLog: Identifiable {
                     HStack {Text(swap.path).font(.caption.monospaced());Spacer();Text(kiB(swap.usedKiB)+" / "+kiB(swap.sizeKiB)).font(.caption.monospacedDigit())}
                 }
                 if report.swaps.isEmpty {Text("Активных областей swap нет.").font(.caption)}
-                LabeledContent("Необходимый запас RAM",value:kiB(report.required)).font(.caption)
-                LabeledContent("Помощник",value:report.helperReady ? report.unitState:"Не настроен").font(.caption)
+                LabeledContent("Порог RAM для очистки",value:kiB(report.required)).font(.caption)
+                LabeledContent("Помощник очистки",value:report.helperReady ? (report.unitState == "inactive" ? "Готов" : report.unitState) : "Не готов").font(.caption)
+                if !report.helperReady {
+                    if store.sshConfiguration(profile)?.user == "root" {
+                        Text("Root-подключение доступно для диагностики, но не для очистки.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("Серверный помощник не установлен или у SSH-пользователя нет нужных разрешений. Для диагностики он не требуется.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Link("Как настроить очистку swap…", destination: URL(string:"https://github.com/goyongsu/3xuist/blob/main/Documentation/SSH.ru.md")!)
+                        .font(.caption)
+                }
                 Text(reason ?? "Предварительные проверки пройдены. Сервер повторит их перед операцией.").font(.caption).foregroundStyle(.secondary)
             }.panelCard()
         }
@@ -273,7 +303,8 @@ struct SSHOperationLog: Identifiable {
                     TextField("Путь к приватному ключу (необязательно)",text:$config.identityPath)
                     Button("Выбрать…"){chooseKey()}
                 }
-                Text("Используется системный OpenSSH, ключ или SSH-agent. Хост должен быть подтверждён в ~/.ssh/known_hosts через обычный Терминал. Пароль, ключ и passphrase приложение не копирует.").font(.caption).foregroundStyle(.secondary)
+                Text("Для выбранного приватного ключа системный OpenSSH может использовать сохранённую passphrase из macOS Keychain. Если путь не указан, используются SSH-agent и стандартные ключи. Хост должен быть подтверждён в ~/.ssh/known_hosts.").font(.caption).foregroundStyle(.secondary)
+                Text("Если passphrase ещё не сохранена, один раз добавьте ключ в системном Терминале через ssh-add --apple-use-keychain. Приложение не копирует приватный ключ и не получает passphrase.").font(.caption).foregroundStyle(.secondary)
                 Text("Для очистки используйте отдельного непривилегированного пользователя и ограниченный помощник. Root допустим для диагностики, но не для очистки.").font(.caption).foregroundStyle(.secondary)
             }.formStyle(.grouped)
             if let error {Text(error).font(.caption).foregroundStyle(.orange)}

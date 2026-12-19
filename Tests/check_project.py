@@ -65,6 +65,12 @@ embedded=ssh.split('static let diagnosticScript = #"""\n',1)[1].split('"""#',1)[
 assert embedded==(root/"ServerSupport/diagnostics.py").read_text()
 assert 'StrictHostKeyChecking=yes' in ssh and 'BatchMode=yes' in ssh
 assert 'StrictHostKeyChecking=no' not in ssh
+for option in ('UseKeychain=yes','UseKeychain=no','BatchMode=no','AddKeysToAgent=no',
+               'PasswordAuthentication=no','KbdInteractiveAuthentication=no',
+               'IdentitiesOnly=yes','SSH_ASKPASS_REQUIRE','/usr/bin/false'):
+    assert option in ssh,option
+assert 'PasswordAuthentication=yes' not in ssh and 'KbdInteractiveAuthentication=yes' not in ssh
+assert 'connectionCheckCommand = "/usr/bin/true"' in ssh
 assert 'Scripts/test-ssh-sort.sh' in (root/".github/workflows/build-macos.yml").read_text()
 assert 'lipo "$BIN" -verify_arch arm64 x86_64' in (root/"Scripts/build-release.sh").read_text()
 print(f'Project and assets: {len(ids)} PBX objects, {len(list((root/"Sources").glob("*.swift")))} Swift files, {len(data["images"])} icon renditions.')

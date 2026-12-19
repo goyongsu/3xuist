@@ -76,7 +76,7 @@ final class AppUpdateStore: ObservableObject {
         guard let available else { return false }
         return available.tag_name != skippedTag
     }
-    var installedLabel: String { current?.isPrerelease == true ? installedVersion + " " + (current?.pre.joined(separator: ".") ?? "") : installedVersion }
+    var installedLabel: String { current?.isPrerelease == true ? (current?.core ?? installedVersion) + "-" + (current?.pre.joined(separator: ".") ?? "") : installedVersion }
 
     func show() {
         presented = true

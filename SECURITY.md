@@ -1,6 +1,6 @@
 # Security
 
-3xuist is an independent macOS client for 3x-ui. This project is in alpha.
+3xuist is an independent macOS client for 3x-ui. This project is in beta.
 
 ## Reporting security issues
 
@@ -20,7 +20,7 @@ it; otherwise contact the maintainer privately at https://t.me/goyongsu.
 - Installation of panel/Xray updates and destructive client operations require
   deliberate confirmation. Test on a non-production panel first.
 
-- Optional SSH uses local OpenSSH, strict known-host validation, key authentication, and fixed commands only. Private keys are not copied. The server-side swap helper requires explicit installation, a dedicated restricted sudo rule and conservative preflight checks; no automatic execution. It cannot guarantee recovery during kernel or host failure. See Documentation/SSH.ru.md.
+- Optional SSH uses local OpenSSH, strict known-host validation, key authentication, and fixed commands only. For a selected identity, the macOS system ssh can retrieve its previously stored passphrase from Keychain. No remote password or keyboard-interactive authentication is permitted, and arbitrary SSH_ASKPASS programs are not used. Private keys and passphrases are not copied or read by the application. The server-side swap helper requires explicit installation, a dedicated restricted sudo rule and conservative preflight checks; no automatic execution. It cannot guarantee recovery during kernel or host failure. See Documentation/SSH.ru.md.
 
-The alpha release build is ad-hoc signed. Developer ID signing and notarization
+The beta release build is ad-hoc signed. Developer ID signing and notarization
 are not configured; prefer building from source locally until they are added.

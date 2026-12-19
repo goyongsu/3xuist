@@ -49,6 +49,21 @@ struct AppUpdateSmoke {
         precondition(oldInstall?.asset(.universal)?.expectedSHA256 == String(repeating: "a", count: 64))
         precondition(AppReleaseService.latest([published], current: version("0.1.3-alpha"), includePrereleases: false) == nil)
         precondition(AppReleaseService.latest([published], current: version("0.1.4-alpha"), includePrereleases: true) == nil)
+        // Major 1 beta must be offered to alpha installations that accept
+        // prereleases, not to users who opted out; no same-version update.
+        let betaName = "3xuist-1.0.0-beta-source.zip"
+        let betaBinaryName = "3xuist-1.0.0-beta-macOS-universal.zip"
+        let betaSource = AppReleaseAsset(id: 20, name: betaName, size: 12,
+            browser_download_url: URL(string: "https://github.com/goyongsu/3xuist/releases/download/v1.0.0-beta/" + betaName)!,
+            digest: nil, state: "uploaded")
+        let betaBinary = AppReleaseAsset(id: 21, name: betaBinaryName, size: 1024,
+            browser_download_url: URL(string: "https://github.com/goyongsu/3xuist/releases/download/v1.0.0-beta/" + betaBinaryName)!,
+            digest: nil, state: "uploaded")
+        let beta = release(22, "v1.0.0-beta", prerelease: true, assets: [betaSource,betaBinary])
+        let betaUpdate = AppReleaseService.latest([published,beta], current: version("0.1.5-alpha"), includePrereleases: true)
+        precondition(betaUpdate?.id == 22 && betaUpdate?.asset(.source)?.name == betaName && betaUpdate?.asset(.universal)?.name == betaBinaryName)
+        precondition(AppReleaseService.latest([published,beta], current: version("0.1.5-alpha"), includePrereleases: false) == nil)
+        precondition(AppReleaseService.latest([published,beta], current: version("1.0.0-beta"), includePrereleases: true) == nil)
 
         precondition(!foreign.isOfficial(for: alpha.tag_name) && !badDigest.isOfficial(for: alpha.tag_name))
         let encoder = JSONEncoder()

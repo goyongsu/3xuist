@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 enum AppVersion {
-    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "0.1.5"
-    static let releaseChannel = "alpha"
-    static var display: String { releaseChannel.isEmpty ? current : current + " " + releaseChannel }
+    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0.0"
+    static let releaseChannel = "beta"
+    static var display: String { releaseChannel.isEmpty ? current : current + "-" + releaseChannel }
     // Numeric version first, then stable > rc > beta > alpha. Unknown tags
     // are not treated as an update, e.g. rolling dev builds.
     static func compare(_ a:String,_ b:String)->ComparisonResult? {

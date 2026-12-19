@@ -17,20 +17,41 @@ struct SSHConfiguration: Codable, Equatable, Sendable {
             (identityPath.isEmpty || (identityPath.hasPrefix("/") && !identityPath.contains("\n") && !identityPath.contains("\r") && !identityPath.contains("\0")))
     }
     var destination: String { "\(user)@\(host):\(port)" }
+    // Keychain access is scoped to the explicitly selected identity. An empty
+    // path retains the old agent/default-identity-only, non-interactive mode.
+    var usesKeychain: Bool { !identityPath.isEmpty }
+
+    func validateIdentityFile() throws {
+        guard usesKeychain else { return }
+        var directory: ObjCBool = false
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: identityPath, isDirectory: &directory), !directory.boolValue,
+              fm.isReadableFile(atPath: identityPath) else {
+            throw SSHFailure.message("Выбранный SSH-ключ не найден или недоступен для чтения. Выберите приватный ключ на Mac заново.")
+        }
+    }
 
     // Local OpenSSH, strict host verification and public-key authentication.
     // No arbitrary shell input or implicit ~/.ssh/config ProxyCommands.
     func arguments(command: String) throws -> [String] {
         guard valid else { throw SSHFailure.message("Проверьте адрес, SSH-порт, пользователя и путь ключа.") }
-        var result = ["-F","/dev/null","-T","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes",
+        var result = ["-F","/dev/null","-T","-o","StrictHostKeyChecking=yes",
                       "-o","UpdateHostKeys=no","-o","PreferredAuthentications=publickey",
                       "-o","PasswordAuthentication=no","-o","KbdInteractiveAuthentication=no",
+                      "-o","GSSAPIAuthentication=no","-o","PubkeyAuthentication=yes",
                       "-o","ClearAllForwardings=yes","-o","ForwardAgent=no","-o","ProxyCommand=none",
                       "-o","PermitLocalCommand=no","-o","ConnectTimeout=8",
                       "-o","ServerAliveInterval=5","-o","ServerAliveCountMax=2",
                       "-p",String(port),"-l",user]
-        if !identityPath.isEmpty {
-            result += ["-o","IdentitiesOnly=yes","-i",identityPath]
+        if usesKeychain {
+            // Apple OpenSSH may skip Keychain passphrase retrieval in BatchMode.
+            // No server password is allowed. The subprocess environment below
+            // forces a non-interactive askpass fallback, not a terminal prompt.
+            result += ["-o","BatchMode=no","-o","UseKeychain=yes",
+                       "-o","AddKeysToAgent=no","-o","NumberOfPasswordPrompts=1",
+                       "-o","IdentitiesOnly=yes","-i",identityPath]
+        } else {
+            result += ["-o","BatchMode=yes","-o","UseKeychain=no","-o","AddKeysToAgent=no"]
         }
         result += ["--",host,command]
         return result
@@ -108,6 +129,38 @@ enum SSHFailure: LocalizedError {
 }
 enum SSHTransport {
     static let resetCommand = "/usr/bin/sudo -n /usr/local/sbin/3xuist-swap-reset"
+    static let connectionCheckCommand = "/usr/bin/true"
+    static let deniedAskpass = "/usr/bin/false"
+    static func environment(_ inherited: [String:String]) -> [String:String] {
+        var result = inherited
+        // Do not invoke a caller-supplied SSH_ASKPASS helper or read a terminal.
+        // Only Apple's own OpenSSH may retrieve a stored keychain passphrase.
+        result["SSH_ASKPASS_REQUIRE"] = "force"
+        result["SSH_ASKPASS"] = deniedAskpass
+        result.removeValue(forKey: "SSH_ASKPASS_PROMPT")
+        return result
+    }
+    static func failureMessage(status: Int32, detail: String) -> String {
+        let raw = String(detail.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2500))
+        let lower = raw.lowercased()
+        let hint: String
+        if status != 255 {
+            hint = "Удалённая команда завершилась с ошибкой. Проверьте её разрешения и состояние сервера."
+        } else if lower.contains("remote host identification has changed") || lower.contains("host key verification failed") || lower.contains("host key is known") {
+            hint = "Не удалось подтвердить ключ хоста. Сначала сверьте отпечаток с сервером; проверка known_hosts не отключается."
+        } else if lower.contains("bad permissions") || lower.contains("unprotected private key file") {
+            hint = "OpenSSH отклонил права доступа к приватному ключу. Проверьте владельца и ограничьте доступ к файлу."
+        } else if lower.contains("invalid format") || lower.contains("error in libcrypto") {
+            hint = "OpenSSH не смог прочитать формат ключа. Выберите приватный ключ OpenSSH (не .pub) или используйте уже настроенный SSH-agent."
+        } else if lower.contains("permission denied") || lower.contains("agent refused operation") || lower.contains("incorrect passphrase") || lower.contains("sign_and_send_pubkey") {
+            hint = "SSH-аутентификация не пройдена. Проверьте пользователя, выбранный приватный ключ и его доступность в SSH-agent или Keychain. Если passphrase ещё не сохранена, один раз добавьте ключ через ssh-add --apple-use-keychain в Терминале."
+        } else if lower.contains("connection timed out") || lower.contains("operation timed out") || lower.contains("connection refused") || lower.contains("could not resolve hostname") || lower.contains("no route to host") {
+            hint = "Не удалось установить SSH-соединение. Проверьте адрес, порт и доступность сервера."
+        } else {
+            hint = "Проверьте ключ, известный хост и права команды."
+        }
+        return "SSH, код \(status). "+hint+(raw.isEmpty ? "" : "\n"+raw)
+    }
     static var diagnosticCommand: String {
         // The script is a fixed bundled literal. Never interpolate a host,
         // path, server response, or credential into the remote shell.
@@ -115,6 +168,11 @@ enum SSHTransport {
     }
     static func shellQuote(_ text: String) -> String {
         "'" + text.replacingOccurrences(of:"'",with:"'\"'\"'") + "'"
+    }
+    static func check(_ config: SSHConfiguration) async throws {
+        _ = try await Task.detached(priority: .utility) {
+            try run(config, command: connectionCheckCommand, timeout: 20)
+        }.value
     }
     static func diagnostic(_ config: SSHConfiguration) async throws -> SSHReport {
         let data = try await Task.detached(priority:.utility) {
@@ -133,6 +191,10 @@ enum SSHTransport {
     }
     static func run(_ config: SSHConfiguration, command: String, timeout: TimeInterval) throws -> Data {
         guard FileManager.default.isExecutableFile(atPath:"/usr/bin/ssh") else { throw SSHFailure.message("Системный OpenSSH не найден.") }
+        try config.validateIdentityFile()
+        guard FileManager.default.isExecutableFile(atPath: deniedAskpass) else {
+            throw SSHFailure.message("Системный механизм безопасного отказа от интерактивного SSH-ввода не найден.")
+        }
         let args=try config.arguments(command:command)
         let fm=FileManager.default
         let scratch=fm.temporaryDirectory.appendingPathComponent("3xuist-ssh-"+UUID().uuidString,isDirectory:true)
@@ -150,6 +212,7 @@ enum SSHTransport {
         let proc=Process()
         proc.executableURL=URL(fileURLWithPath:"/usr/bin/ssh")
         proc.arguments=args
+        proc.environment=environment(ProcessInfo.processInfo.environment)
         proc.standardInput=FileHandle.nullDevice
         proc.standardOutput=output
         proc.standardError=errors
@@ -172,8 +235,7 @@ enum SSHTransport {
         guard size(out)+size(err)<1_000_000 else { throw SSHFailure.message("Слишком большой SSH-ответ.") }
         guard proc.terminationStatus==0 else {
             let raw=String(data:try Data(contentsOf:err),encoding:.utf8) ?? ""
-            let detail=String(raw.trimmingCharacters(in:.whitespacesAndNewlines).prefix(2500))
-            throw SSHFailure.message("SSH, код \(proc.terminationStatus). "+(detail.isEmpty ? "Проверьте ключ, известный хост и права команды.":detail))
+            throw SSHFailure.message(failureMessage(status: proc.terminationStatus, detail: raw))
         }
         return try Data(contentsOf:out)
     }
