@@ -38,8 +38,9 @@ EXECUTABLE="$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$PLIST")"
 [[ "$SHORT_VERSION" == "${VERSION%%-*}" ]] || { echo "Bundle/version mismatch." >&2; exit 1; }
 [[ "$BUNDLE_ID" == ru.koensu.3xuist ]] || { echo "Unexpected bundle identifier." >&2; exit 1; }
 BIN="$APP/Contents/MacOS/$EXECUTABLE"
-xcrun lipo -archs "$BIN"
-xcrun lipo -verify_arch arm64 x86_64 "$BIN"
+# Xcode 26 lipo expects the input file before -verify_arch.
+xcrun lipo "$BIN" -archs
+xcrun lipo "$BIN" -verify_arch arm64 x86_64
 /usr/bin/codesign --verify --deep --strict --verbose=2 "$APP"
 ASSET="3xuist-$VERSION-macOS-universal.zip"
 # Overwrite only this generated asset and checksum.
