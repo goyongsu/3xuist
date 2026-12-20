@@ -60,8 +60,8 @@ private struct LocalBackup:Codable {
                 }.panelCard()
                 VStack(alignment:.leading,spacing:11) {
                     Label("Настройки приложения",systemImage:"doc.zipper").font(.headline)
-                    Text("Экспортирует список панелей, тему, размер страницы, видимость колонок. Восстановление добавляет недостающие панели, не заменяя текущие профили.").font(.callout).foregroundStyle(.secondary)
-                    Text("Файл JSON содержит адреса и логины панелей; храните его в безопасном месте. Пароли, API-токены, cookies, VPN-ссылки и локальные SSH-настройки не экспортируются.").font(.caption).foregroundStyle(.secondary)
+                    Text("Экспортирует список серверов, тему, размер страницы, видимость колонок. Восстановление добавляет недостающие серверы, не заменяя текущие профили.").font(.callout).foregroundStyle(.secondary)
+                    Text("Файл JSON содержит адреса серверов и логины панелей; храните его в безопасном месте. Пароли, API-токены, cookies, VPN-ссылки и локальные SSH-настройки не экспортируются.").font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Button{exportSettings()}label:{Label("Экспорт настроек",systemImage:"square.and.arrow.up")}
                         Button{chooseImport()}label:{Label("Импорт настроек",systemImage:"square.and.arrow.down")}
@@ -69,7 +69,7 @@ private struct LocalBackup:Codable {
                 }.panelCard()
                 VStack(alignment:.leading,spacing:11) {
                     Label("База панели 3x-ui",systemImage:"externaldrive.badge.timemachine").font(.headline)
-                    if let p=store.selected,store.connected {
+                    if let p=store.selected,p.isPanel,store.connected {
                         LabeledContent("Сервер",value:p.name)
                         LabeledContent("Последняя копия",value:lastServerBackup?.formatted(date:.abbreviated,time:.shortened) ?? "Не создана")
                         Text("Скачивание полной базы (.db или .dump) без изменений на сервере. База может содержать конфиденциальную информацию и учётные данные клиентов.").font(.callout).foregroundStyle(.secondary)
@@ -79,7 +79,7 @@ private struct LocalBackup:Codable {
                             if backupBusy {ProgressView().controlSize(.small)}
                         }
                         Text("Восстановление серверной базы пока выполняется через веб-панель 3x-ui.").font(.caption).foregroundStyle(.secondary)
-                    } else {Text("Подключитесь к серверу, чтобы создать резервную копию базы.").foregroundStyle(.secondary)}
+                    } else {Text(store.selected?.isPanel == false ? "Для SSH-профилей база 3x-ui не предусмотрена.":"Подключитесь к панели, чтобы создать резервную копию базы.").foregroundStyle(.secondary)}
                 }.panelCard()
                 if let message=message {
                     HStack{
@@ -118,7 +118,7 @@ private struct LocalBackup:Codable {
             guard payload.schema==1,payload.profiles.count<=1000,AppTheme(rawValue:payload.appearance) != nil,
                   [15,25,50,100,150].contains(payload.pageSize) else {throw AppError.message("Неподдерживаемый формат резервной копии.")}
             for p in payload.profiles {
-                _=try PanelURL.normalized(p.address)
+                try p.validateAddress()
                 guard !p.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else {throw AppError.message("В резервной копии есть профиль без имени.")}
             }
             importPreview=payload
@@ -130,9 +130,10 @@ private struct LocalBackup:Codable {
         do {
             var added=0
             for var p in payload.profiles {
-                let address=try PanelURL.normalized(p.address)
-                guard !store.profiles.contains(where:{$0.baseURL==address && $0.auth==p.auth && (p.auth == .token || $0.username==p.username)}) else {continue}
-                p.id=UUID();p.address=address.absoluteString;p.rememberPassword=false;p.rememberSession=false
+                try p.validateAddress()
+                if p.isPanel {p.address=try PanelURL.normalized(p.address).absoluteString}
+                guard !store.profiles.contains(where:{$0.serverKind==p.serverKind && $0.bindingAddress==p.bindingAddress && (!p.isPanel || ($0.auth==p.auth && (p.auth == .token || $0.username==p.username)))}) else {continue}
+                p.id=UUID();p.rememberPassword=false;p.rememberSession=false
                 try store.saveProfile(p);added+=1
             }
             theme=AppTheme(rawValue:payload.appearance) ?? .system
@@ -140,7 +141,7 @@ private struct LocalBackup:Codable {
             if let value=payload.showInbounds {showInbounds=value}
             if let value=payload.showExpiry {showExpiry=value}
             if let value=payload.showLimits {showLimits=value}
-            message="Настройки восстановлены. Добавлено панелей: "+String(added)+". Существующие профили не изменены."
+            message="Настройки восстановлены. Добавлено серверов: "+String(added)+". Существующие профили не изменены."
         }catch{message=error.localizedDescription}
     }
     private func downloadDatabase(profile:ServerProfile) async {

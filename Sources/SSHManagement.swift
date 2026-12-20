@@ -14,15 +14,16 @@ struct SSHOperationLog: Identifiable {
 
 @MainActor extension AppStore {
     func sshConfiguration(_ profile: ServerProfile) -> SSHConfiguration? {
-        guard let config=sshConfigurations[profile.id], config.panelAddress==profile.baseURL?.absoluteString,config.valid else{return nil}
+        guard let config=sshConfigurations[profile.id], config.panelAddress==profile.bindingAddress,config.valid,(profile.isPanel || config.host==profile.address) else{return nil}
         return config
     }
     func saveSSH(_ config: SSHConfiguration, profile: ServerProfile) throws {
-        guard let existing=profiles.first(where:{$0.id==profile.id}),existing.baseURL==profile.baseURL,
-              !sshBusy.contains(profile.id),!serverOperations.contains(profile.id),config.valid else {
+        guard let existing=profiles.first(where:{$0.id==profile.id}),existing.sameLogin(as:profile),
+              !sshBusy.contains(profile.id),!linuxArchiveBusy.contains(profile.id),!serverOperations.contains(profile.id),config.valid,(profile.isPanel || config.host==profile.address) else {
             throw SSHFailure.message("Проверьте параметры или дождитесь окончания операции.")
         }
-        var copy=config;copy.panelAddress=profile.baseURL?.absoluteString ?? ""
+        var copy=config;copy.panelAddress=profile.bindingAddress ?? ""
+        clearLinux(profile.id)
         sshConfigurations[profile.id]=copy
         sshReports.removeValue(forKey:profile.id)
         sshLoadHistory.removeValue(forKey:profile.id)
@@ -149,7 +150,7 @@ struct SSHOperationLog: Identifiable {
     }
     func resetSwap(_ profile:ServerProfile) async {
         let id=profile.id
-        guard selectedID==id,let config=sshConfiguration(profile),config.user != "root",
+        guard profile.isPanel,selectedID==id,let config=sshConfiguration(profile),config.user != "root",
               let prior=sshReports[id],prior.report.blockReason==nil,
               Date().timeIntervalSince(prior.time)<60,!sshBusy.contains(id),beginSSHOperation(id) else {
             sshLog(id,"Очистка не запущена. Выполните свежую диагностику и проверьте состояние.")

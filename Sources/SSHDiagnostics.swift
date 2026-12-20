@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-struct SSHConfiguration: Codable, Equatable, Sendable {
+struct SSHConfiguration: Codable, Hashable, Sendable {
     var panelAddress: String = ""
     var host: String = ""
     var port: Int = 22

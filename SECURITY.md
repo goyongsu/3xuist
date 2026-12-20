@@ -23,5 +23,7 @@ it; otherwise contact the maintainer privately at https://t.me/goyongsu.
 
 - Optional SSH uses local OpenSSH, strict known-host validation, key authentication, and fixed commands only. For a selected identity, the macOS system ssh can retrieve its previously stored passphrase from Keychain. No remote password or keyboard-interactive authentication is permitted, and arbitrary SSH_ASKPASS programs are not used. Private keys and passphrases are not copied or read by the application. The server-side swap helper requires explicit installation, a dedicated restricted sudo rule and conservative preflight checks; no automatic execution. It cannot guarantee recovery during kernel or host failure. See Documentation/SSH.ru.md.
 
+Linux/Telegram Proxy profiles use fixed read-only SSH collectors for systemd, /proc, and sysstat. Optional MTProxy stats are fetched only over loopback. No sudo, remote installation, service mutation, log capture, or raw execution arguments are used in this profile type. The Linux diagnostic report contains only normalized technical metrics and known service labels; inspect it before sharing.
+
 The beta release build is ad-hoc signed. Developer ID signing and notarization
 are not configured; prefer building from source locally until they are added.

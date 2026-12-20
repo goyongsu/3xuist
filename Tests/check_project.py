@@ -75,3 +75,9 @@ assert 'Scripts/test-ssh-sort.sh' in (root/".github/workflows/build-macos.yml").
 assert 'lipo "$BIN" -verify_arch arm64 x86_64' in (root/"Scripts/build-release.sh").read_text()
 print(f'Project and assets: {len(ids)} PBX objects, {len(list((root/"Sources").glob("*.swift")))} Swift files, {len(data["images"])} icon renditions.')
 print('Static checks passed. Compile and runtime behavior require macOS/Xcode.')
+
+linux=(root/"Sources/LinuxMonitor.swift").read_text()
+assert linux.split('static let linuxMonitorScript = #"""\n',1)[1].split('"""#',1)[0]==(root/"ServerSupport/linux-monitor.py").read_text()
+assert 'var kind: ServerKind? = nil' in (root/"Sources/Models.swift").read_text()
+assert "Tests/LinuxMonitorSmoke.swift" in (root/"Scripts/test-ssh-sort.sh").read_text()
+print("Linux monitor: fixed collector and migration smoke test included.")

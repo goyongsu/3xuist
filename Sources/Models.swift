@@ -21,10 +21,23 @@ struct ServerProfile: Codable, Identifiable, Hashable {
     var rememberPassword = false
     // Optional for backwards-compatible decoding of 0.1.0 profiles.
     var rememberSession: Bool? = nil
-    var baseURL: URL? { try? PanelURL.normalized(address) }
+    // Nil decodes legacy profiles without changing their IDs or Keychain keys.
+    var kind: ServerKind? = nil
+    var serverKind: ServerKind { kind ?? .panel }
+    var isPanel: Bool { serverKind == .panel }
+    var baseURL: URL? { isPanel ? (try? PanelURL.normalized(address)) : nil }
+    var bindingAddress: String? { isPanel ? baseURL?.absoluteString : "ssh:"+address }
+    func validateAddress() throws {
+        if isPanel { _ = try PanelURL.normalized(address) }
+        else {
+            guard SSHConfiguration(host:address,user:"monitor").valid else {
+                throw AppError.message("Нужен корректный адрес Linux-сервера без протокола и порта.")
+            }
+        }
+    }
     func sameLogin(as other: ServerProfile) -> Bool {
-        id == other.id && baseURL == other.baseURL && auth == other.auth &&
-        (auth == .token || username == other.username)
+        id == other.id && serverKind == other.serverKind && bindingAddress == other.bindingAddress &&
+        (!isPanel || (auth == other.auth && (auth == .token || username == other.username)))
     }
 }
 enum PanelURL {

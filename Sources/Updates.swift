@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum AppVersion {
-    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0.1"
+    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.1.0"
     static let releaseChannel = "beta"
     static var display: String { releaseChannel.isEmpty ? current : current + "-" + releaseChannel }
     // Numeric version first, then stable > rc > beta > alpha. Unknown tags
@@ -68,7 +68,7 @@ private struct InstallRequest {
                     if let error=updater.checkError { Text(error).font(.caption).foregroundStyle(.orange) }
                     checkDate(updater.lastCheck)
                 }.panelCard()
-                if let p=store.selected,store.connected {
+                if let p=store.selected,p.isPanel,store.connected {
                     Text("Сервер · "+p.name).font(.headline).foregroundStyle(.secondary)
                     VStack(alignment:.leading,spacing:10) {
                         HStack{
@@ -117,7 +117,7 @@ private struct InstallRequest {
                         }.panelCard()
                     }
                 } else {
-                    Text("Подключитесь к панели, чтобы проверить версии Xray и 3x-ui.").foregroundStyle(.secondary).panelCard()
+                    Text(store.selected?.isPanel == false ? "Для SSH-профиля доступно обновление приложения. Службы сервера не изменяются.":"Подключитесь к панели, чтобы проверить версии Xray и 3x-ui.").foregroundStyle(.secondary).panelCard()
                     if let message=selectedOperationMessage {Text(message).font(.caption).panelCard()}
                 }
             }.padding(20)

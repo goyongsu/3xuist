@@ -66,7 +66,7 @@ final class RejectRedirects: NSObject, URLSessionTaskDelegate {
         if parts.contains("installXray") || parts.contains("getDb") {request.timeoutInterval=180}
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("3xuist/1.0.1-beta", forHTTPHeaderField: "User-Agent")
+        request.setValue("3xuist/1.1.0-beta", forHTTPHeaderField: "User-Agent")
         if let token = token { request.setValue("Bearer "+token, forHTTPHeaderField: "Authorization") }
         if let csrf = csrf, method != "GET" { request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token") }
         if let body = body {

@@ -26,7 +26,7 @@ import AppKit
             CommandGroup(after: .sidebar) {
                 Button("Обновить") { Task { await store.refreshSection() } }.keyboardShortcut("r",modifiers:.command)
                 Button("Дашборд") { store.section = .dashboard }.keyboardShortcut("1",modifiers:.command)
-                Button("Клиенты") { store.section = .clients }.keyboardShortcut("2",modifiers:.command)
+                Button("Клиенты") { store.section = .clients }.keyboardShortcut("2",modifiers:.command).disabled(store.selected?.isPanel == false)
                 Button("VPN") { store.section = .vpn }.keyboardShortcut("3",modifiers:.command)
             }
         }
@@ -59,18 +59,22 @@ import AppKit
                                 .buttonStyle(.plain).foregroundStyle(.secondary).padding(8)
                         }
                         ForEach(store.profiles) { p in
-                            serverRow(name:p.name,symbol:"server.rack",selected:store.selectedID==p.id,retained:store.retainedSessionIDs.contains(p.id)) { store.select(p.id) }
+                            serverRow(name:p.name,symbol:p.serverKind.symbol,selected:store.selectedID==p.id,retained:store.retainedSessionIDs.contains(p.id)) { store.select(p.id) }
                                 .contextMenu {
-                                    Button("Подключиться / редактировать") { profileEditor=p }.disabled(store.serverOperations.contains(p.id))
-                                    Button("Удалить",role:.destructive) { removeProfile=p }.disabled(store.serverOperations.contains(p.id))
+                                    Button("Подключиться / редактировать") { profileEditor=p }.disabled(store.serverOperations.contains(p.id) || store.sshBusy.contains(p.id) || store.linuxArchiveBusy.contains(p.id))
+                                    Button("Удалить",role:.destructive) { removeProfile=p }.disabled(store.serverOperations.contains(p.id) || store.sshBusy.contains(p.id) || store.linuxArchiveBusy.contains(p.id))
                                 }
+                        }
+                        if !store.profiles.isEmpty {
+                            Button {profileEditor=ServerProfile(name:"",address:"")} label:{Label("Добавить сервер",systemImage:"plus.circle")}
+                                .buttonStyle(.plain).foregroundStyle(.secondary).padding(8)
                         }
                     }.padding(.horizontal,9)
                 }.frame(maxHeight:150)
                 Divider().padding(.vertical,8)
                 List(selection:Binding<Section?>(get:{store.section},set:{if let v=$0 {store.section=v}})) {
                     SwiftUI.Section("Управление") {
-                        ForEach([Section.dashboard,.clients,.inbounds,.groups,.nodes,.logs,.xray,.ssh]) { item in Label(item.title,systemImage:item.symbol).tag(item) }
+                        ForEach(store.managementSections) { item in Label(item.title,systemImage:item.symbol).tag(item) }
                     }
                     SwiftUI.Section("Приложение") {
                         ForEach([Section.vpn,.updates,.data,.settings]) { item in Label(item.title,systemImage:item.symbol).tag(item) }
@@ -78,7 +82,7 @@ import AppKit
                 }.listStyle(.sidebar)
                 Divider()
                 HStack(spacing:6) {
-                    Circle().fill(store.connected ? Color.green : Color.gray).frame(width:7,height:7)
+                    Circle().fill(store.connected || (store.selectedID.map{store.linuxObservations[$0] != nil && store.linuxErrors[$0] == nil && !store.linuxPaused.contains($0)} ?? false) ? Color.green : Color.gray).frame(width:7,height:7)
                     Text(store.statusTitle).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text(AppVersion.current).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -103,7 +107,13 @@ import AppKit
                     HStack { Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(.orange); Text(error).font(.callout).textSelection(.enabled); Spacer(); Button {store.error=nil} label:{Image(systemName:"xmark")}.buttonStyle(.borderless) }
                         .padding(10).background(Color.orange.opacity(0.10))
                 }
-                if !store.connected && ![Section.ssh,.vpn,.settings,.updates,.data].contains(store.section) {
+                if let p=store.selected,!p.isPanel,store.managementSections.contains(store.section) {
+                    if store.section == .dashboard {
+                        LinuxMonitorView(profile:p,edit:{profileEditor=p}).id(store.sshConfiguration(p))
+                    } else {
+                        LinuxSSHView(profile:p,edit:{profileEditor=p})
+                    }
+                } else if !store.connected && ![Section.ssh,.vpn,.settings,.updates,.data].contains(store.section) {
                     ServerWelcomeView(editProfile:{profileEditor=$0})
                 } else {
                     switch store.section {
@@ -132,7 +142,7 @@ import AppKit
                     }
                     Button { Task { await store.refreshSection() } } label: {
                         if store.busy { ProgressView().controlSize(.small) } else { Image(systemName:"arrow.clockwise") }
-                    }.disabled(store.busy || !store.connected || store.serverOperationActive).help("Обновить")
+                    }.disabled(store.busy || store.serverOperationActive || (store.selected?.isPanel == false ? (store.selectedID.map{store.sshBusy.contains($0) || store.linuxPaused.contains($0)} ?? true) : !store.connected)).help("Обновить")
                     Menu {
                         ForEach(AppTheme.allCases) { t in Button {theme=t} label:{ if theme==t {Label(t.title,systemImage:"checkmark")} else {Text(t.title)} } }
                     } label: { Image(systemName:theme == .dark ? "moon.fill" : (theme == .light ? "sun.max" : "circle.lefthalf.filled")) }.help("Оформление")
@@ -169,20 +179,20 @@ import AppKit
             VStack(alignment:.leading,spacing:18) {
                 Image(systemName:"server.rack").font(.system(size:42,weight:.light)).foregroundStyle(.secondary)
                 Text(store.profiles.isEmpty ? "Подключите первый сервер" : "Выберите сервер").font(.largeTitle.weight(.semibold))
-                Text(store.profiles.isEmpty ? "Добавьте адрес вашей панели 3x-ui и войдите в неё." : "Подключитесь к одной из сохранённых панелей или добавьте новую.").foregroundStyle(.secondary)
+                Text(store.profiles.isEmpty ? "Добавьте панель 3x-ui, Telegram Proxy или Linux-сервер." : "Подключитесь к одному из сохранённых серверов или добавьте новый.").foregroundStyle(.secondary)
                 ForEach(store.profiles) { p in
                     HStack(spacing:12) {
                         Image(systemName:"server.rack").foregroundStyle(.secondary)
                         VStack(alignment:.leading,spacing:3) {
                             Text(p.name).font(.headline)
-                            Text(p.baseURL?.host ?? "Панель 3x-ui").font(.caption).foregroundStyle(.secondary)
+                            Text(p.isPanel ? (p.baseURL?.host ?? "Панель 3x-ui") : p.serverKind.title+" · "+p.address).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if store.selectedID==p.id && store.busy {
                             ProgressView().controlSize(.small)
                         } else if store.selectedID==p.id {
                             if store.canRetry {Button("Повторить"){store.retryConnection()}}
-                            Button("Войти"){editProfile(p)}.buttonStyle(.borderedProminent).disabled(store.serverOperations.contains(p.id))
+                            Button("Войти"){editProfile(p)}.buttonStyle(.borderedProminent).disabled(store.serverOperations.contains(p.id) || store.sshBusy.contains(p.id) || store.linuxArchiveBusy.contains(p.id))
                         } else {
                             Button("Подключиться"){store.select(p.id)}.buttonStyle(.bordered)
                         }
@@ -201,12 +211,17 @@ import AppKit
     @State var profile: ServerProfile
     @State private var secret = ""
     @State private var otp = ""
+    @State private var ssh = SSHConfiguration()
     @State private var error: String?
     var body: some View {
         VStack(alignment:.leading,spacing:17) {
-            Text("Подключение к панели").font(.title2.weight(.semibold))
+            Text("Подключение к серверу").font(.title2.weight(.semibold))
             Form {
                 TextField("Название",text:$profile.name).textFieldStyle(.roundedBorder)
+                Picker("Тип сервера",selection:Binding(get:{profile.serverKind},set:{profile.kind=$0})) {
+                    ForEach(ServerKind.allCases){Text($0.title).tag($0)}
+                }.disabled(store.profiles.contains(where:{$0.id==profile.id}))
+                if profile.isPanel {
                 TextField("HTTPS-адрес + base path",text:$profile.address).textFieldStyle(.roundedBorder)
                 Picker("Авторизация",selection:$profile.auth) {ForEach(AuthMode.allCases){Text($0.title).tag($0)}}
                 if profile.auth == .password {
@@ -222,13 +237,24 @@ import AppKit
                     SecureField("API Token",text:$secret)
                     Text("Токен хранится только в macOS Keychain. Для управления нужен scope admin; monitor подходит для мониторинга.").font(.caption).foregroundStyle(.secondary)
                 }
+                } else {
+                    TextField("SSH-хост",text:$ssh.host)
+                    TextField("SSH-порт",value:$ssh.port,format:.number.grouping(.never))
+                    TextField("SSH-пользователь",text:$ssh.user)
+                    HStack {
+                        TextField("Приватный ключ (необязательно)",text:$ssh.identityPath)
+                        Button("Выбрать…"){chooseKey()}
+                    }
+                    Text("Только чтение. Нужен SSH-ключ и подтверждённый ключ хоста в known_hosts. При необходимости один раз выполните ssh-add --apple-use-keychain в Терминале. Приватный ключ не копируется.").font(.caption).foregroundStyle(.secondary)
+                }
             }.formStyle(.grouped)
             if let error=error { Text(error).foregroundStyle(.red).font(.caption) }
             HStack {
                 Button("Отмена"){dismiss()}
                 Spacer()
-                Button("Сохранить профиль") { saveOnly() }.disabled(!valid)
+                if profile.isPanel {Button("Сохранить профиль") { saveOnly() }.disabled(!valid)}
                 Button("Подключиться") {
+                    if !profile.isPanel {saveOnly();return}
                     do {
                         let s=secret, o=otp
                         try prepare()
@@ -236,15 +262,25 @@ import AppKit
                         dismiss()
                         Task { await store.connect(p,secret:s,otp:o) }
                     } catch { self.error=error.localizedDescription }
-                }.buttonStyle(.borderedProminent).disabled(!valid || secret.isEmpty || (profile.auth == .password && profile.username.isEmpty))
+                }.buttonStyle(.borderedProminent).disabled(!valid || (profile.isPanel && (secret.isEmpty || (profile.auth == .password && profile.username.isEmpty))))
             }
         }.padding(22).frame(width:520)
-            .onAppear {secret=Secrets.get(Secrets.key(profile)) ?? ""}
+            .onAppear {
+                if profile.isPanel {secret=Secrets.get(Secrets.key(profile)) ?? ""}
+                else {ssh=store.sshConfiguration(profile) ?? SSHConfiguration(host:profile.address)}
+            }
             .onChange(of:profile.address) {_ in secret=""}
             .onChange(of:profile.auth) {_ in secret="";otp=""}
             .onChange(of:profile.username) {_ in if profile.auth == .password {secret="";otp=""}}
     }
-    var valid: Bool { !profile.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && !profile.address.isEmpty }
+    var valid: Bool { !profile.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && (profile.isPanel ? !profile.address.isEmpty : ssh.valid) }
+    func chooseKey() {
+        let picker=NSOpenPanel()
+        picker.canChooseFiles=true;picker.canChooseDirectories=false;picker.allowsMultipleSelection=false
+        picker.directoryURL=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ssh")
+        picker.showsHiddenFiles=true
+        if picker.runModal() == .OK,let url=picker.url {ssh.identityPath=url.path}
+    }
     func prepare() throws {
         profile.address=try PanelURL.normalized(profile.address).absoluteString
         if let prior=store.profiles.first(where:{$0.id==profile.id}), !prior.sameLogin(as:profile) {
@@ -252,7 +288,14 @@ import AppKit
         }
     }
     func saveOnly() {
-        do {try prepare();try store.saveProfile(profile);store.select(profile.id,force:true);dismiss()}
+        do {
+            if profile.isPanel {try prepare();try store.saveProfile(profile)}
+            else {
+                profile.address=ssh.host;profile.username="";profile.rememberSession=false;profile.rememberPassword=false
+                try store.saveProfile(profile);try store.saveSSH(ssh,profile:profile)
+            }
+            store.select(profile.id,force:true);dismiss()
+        }
         catch {self.error=error.localizedDescription}
     }
 }
@@ -265,14 +308,14 @@ import AppKit
                 Picker("Тема",selection:$theme) {ForEach(AppTheme.allCases){Text($0.title).tag($0)}}
             }
             SwiftUI.Section("Подключение") {
-                LabeledContent("Панель",value:store.selected?.name ?? "—")
-                LabeledContent("Обновление статистики",value:"Каждые 5 секунд")
-                LabeledContent("Защита",value:"HTTPS · Keychain")
+                LabeledContent("Сервер",value:store.selected?.name ?? "—")
+                LabeledContent("Обновление статистики",value:store.selected?.isPanel == false ? "Каждые 30 секунд":"Каждые 5 секунд")
+                LabeledContent("Защита",value:store.selected?.isPanel == false ? "SSH · known_hosts · Keychain":"HTTPS · Keychain")
             }
             SwiftUI.Section("О приложении") {
                 LabeledContent("3xuist",value:AppVersion.display)
                 LabeledContent("Целевая версия 3x-ui",value:"3.12.0")
-                Text("Независимый нативный клиент управления панелью. VPN — дополнительный модуль, не требуемый для работы панели.").foregroundStyle(.secondary).font(.caption)
+                Text("Нативный клиент 3x-ui и SSH-мониторинга Linux. VPN — дополнительный модуль.").foregroundStyle(.secondary).font(.caption)
             }
         }.formStyle(.grouped)
     }

@@ -6,6 +6,20 @@ import AppKit
     @Published var profiles: [ServerProfile] = []
     @Published var selectedID: UUID?
     @Published var section: Section = .dashboard
+    @Published var linuxObservations:[UUID:LinuxObservation]=[:]
+    @Published var linuxRecent:[UUID:[LinuxSnapshot]]=[:]
+    @Published var linuxArchives:[UUID:LinuxArchive]=[:]
+    @Published var linuxErrors:[UUID:String]=[:]
+    @Published var linuxArchiveBusy:Set<UUID>=[]
+    @Published var linuxArchiveErrors:[UUID:String]=[:]
+    @Published var linuxPaused:Set<UUID>=[]
+    var managementSections:[Section] {
+        selected?.isPanel == false ? [.dashboard,.ssh] : [.dashboard,.clients,.inbounds,.groups,.nodes,.logs,.xray,.ssh]
+    }
+    func clearLinux(_ id:UUID) {
+        linuxObservations.removeValue(forKey:id);linuxRecent.removeValue(forKey:id)
+        linuxArchives.removeValue(forKey:id);linuxErrors.removeValue(forKey:id);linuxArchiveErrors.removeValue(forKey:id)
+    }
     @Published var connected = false
     @Published private(set) var retainedSessionIDs: Set<UUID> = []
     @Published private(set) var canRetry = false
@@ -85,7 +99,7 @@ import AppKit
         return true
     }
     func beginSSHOperation(_ id:UUID) -> Bool {
-        guard selectedID==id,!busy,!serverOperations.contains(id),panelUpdateRuns[id]==nil else {return false}
+        guard selected?.isPanel == true,selectedID==id,!busy,!serverOperations.contains(id),panelUpdateRuns[id]==nil else {return false}
         serverOperations.insert(id)
         return true
     }
@@ -102,13 +116,20 @@ import AppKit
         if let data=UserDefaults.standard.data(forKey:"sshConfigurations"),
            let saved=try? JSONDecoder().decode([UUID:SSHConfiguration].self,from:data) {
             sshConfigurations=saved.filter { key,value in
-                profiles.contains(where:{$0.id==key && $0.baseURL?.absoluteString==value.panelAddress}) && value.valid
+                profiles.contains(where:{$0.id==key && $0.bindingAddress==value.panelAddress && ($0.isPanel || $0.address==value.host)}) && value.valid
             }
         }
         manuallyDisconnected = Set((UserDefaults.standard.stringArray(forKey:"disconnectedPanels") ?? []).compactMap { UUID(uuidString:$0) })
     }
     var selected: ServerProfile? { profiles.first { $0.id == selectedID } }
     var statusTitle: String {
+        if let p=selected,!p.isPanel {
+            if linuxPaused.contains(p.id) {return "Приостановлено"}
+            if sshBusy.contains(p.id) {return "SSH · опрос"}
+            if linuxErrors[p.id] != nil {return "SSH · нет связи"}
+            if let sample=linuxObservations[p.id] {return Date().timeIntervalSince(sample.receivedAt)<90 ? "SSH · подключено":"SSH · кеш"}
+            return "SSH · не подключено"
+        }
         if connected { return "Подключено" }
         return busy ? "Подключение…" : "Не подключено"
     }
@@ -174,7 +195,9 @@ import AppKit
         guard force || id != selectedID else { return }
         clearVisible(); selectedID=id; section = .dashboard
         persistSelection()
-        guard let p=selected, !manuallyDisconnected.contains(p.id) else { return }
+        guard let p=selected else {return}
+        if !p.isPanel {linuxPaused.remove(p.id);return}
+        guard !manuallyDisconnected.contains(p.id) else { return }
         let mark=generation
         busy=true
         activationTask=Task { [weak self] in
@@ -188,6 +211,7 @@ import AppKit
     }
     func disconnect() {
         guard !serverOperationActive else{return}
+        if let p=selected,!p.isPanel {linuxPaused.insert(p.id);clearVisible();return}
         if let id=selectedID {
             manuallyDisconnected.insert(id);persistDisconnects()
             dropSession(id,forgetCookies:true)
@@ -195,7 +219,8 @@ import AppKit
         clearVisible()
     }
     func remove(_ p: ServerProfile) {
-        guard !serverOperations.contains(p.id) else{return}
+        guard !serverOperations.contains(p.id),!sshBusy.contains(p.id),!linuxArchiveBusy.contains(p.id) else{return}
+        clearLinux(p.id);linuxPaused.remove(p.id)
         panelUpdateRuns.removeValue(forKey:p.id);operationMessages.removeValue(forKey:p.id)
         sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id);sshLoadHistory.removeValue(forKey:p.id)
         dropSession(p.id,forgetCookies:true)
@@ -207,11 +232,12 @@ import AppKit
     }
     // Changed identity cannot inherit the prior profile's token or cookie jar.
     func saveProfile(_ p: ServerProfile) throws {
-        _ = try PanelURL.normalized(p.address)
-        guard !serverOperations.contains(p.id) else {throw AppError.message("Дождитесь завершения серверной операции.")}
+        try p.validateAddress()
+        guard !sshBusy.contains(p.id),!linuxArchiveBusy.contains(p.id),!serverOperations.contains(p.id) else {throw AppError.message("Дождитесь завершения серверной операции.")}
         if let index = profiles.firstIndex(where:{ $0.id == p.id }) {
             let prior=profiles[index]
-            if prior.baseURL != p.baseURL {
+            if prior.bindingAddress != p.bindingAddress || prior.serverKind != p.serverKind {
+                clearLinux(p.id)
                 sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id);sshLoadHistory.removeValue(forKey:p.id)
             }
             if !prior.sameLogin(as:p) {
@@ -276,7 +302,7 @@ import AppKit
         }
     }
     func connect(_ p: ServerProfile, secret: String, otp: String) async {
-        guard !serverOperations.contains(p.id) else{return}
+        guard p.isPanel,!serverOperations.contains(p.id) else{return}
         clearVisible(); selectedID=p.id; busy=true
         persistSelection()
         manuallyDisconnected.remove(p.id);persistDisconnects()
@@ -538,6 +564,10 @@ import AppKit
         catch { if reportErrors && generation == mark && !Task.isCancelled { self.error=panelErrorMessage(error) } }
     }
     func refreshSection() async {
+        if let p=selected,!p.isPanel {
+            if section == .dashboard {await refreshLinux(p)}
+            return
+        }
         guard let api=api, connected, !serverOperationActive else { return }
         let mark=generation
         do {
