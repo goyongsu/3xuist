@@ -73,6 +73,7 @@ struct SSHProcess: Decodable, Identifiable, Sendable {
     let rssKiB: Int64
     let swapKiB: Int64?
     let threads: Int?
+    let cpuPercentOfOneCore: Double?
     var isService: Bool {
         ["xray","x-ui","3x-ui"].contains { name.lowercased().hasPrefix($0) }
     }
@@ -86,6 +87,19 @@ struct SSHReport: Decodable, Sendable {
     let psiSome: Double?
     let psiFull: Double?
     let swappiness: Int?
+    let cpuBusyPercent: Double?
+    let cpuIowaitPercent: Double?
+    let cpuStealPercent: Double?
+    let loadAverage: [Double]?
+    let cpuPsiSome: Double?
+    let ioPsiSome: Double?
+    let ioPsiFull: Double?
+    let sampleSeconds: Double?
+    let processSampleSeconds: Double?
+    let logicalCpuCount: Int?
+    let osUptimeSeconds: Double?
+    let majorPageFaultsPerSecond: Double?
+    let oomKillsSinceBoot: Int64?
     let processes: [SSHProcess]
     let helperReady: Bool
     let unitState: String
@@ -249,30 +263,93 @@ def numeric(path, wanted):
         if len(parts) >= 2 and parts[0] in wanted:
             out[parts[0]] = int(parts[1])
     return out
-vmkeys = ("pswpin", "pswpout")
+def cpu_ticks():
+    try:
+        # First eight counters exclude guest/guest_nice, already counted.
+        parts = P("/proc/stat").read_text().splitlines()[0].split()
+        if parts[0] != "cpu" or len(parts) < 9:
+            return None
+        return [int(x) for x in parts[1:9]]
+    except (OSError, ValueError, IndexError):
+        return None
+
+def process_ticks():
+    result = {}
+    for p in P("/proc").iterdir():
+        if not p.name.isdigit():
+            continue
+        try:
+            # stat contains comm (not cmdline); discard comm and only read numbers.
+            fields = (p/"stat").read_text().rsplit(")", 1)[1].split()
+            result[int(p.name)] = (int(fields[19]), int(fields[11])+int(fields[12]))
+        except (OSError, ValueError, IndexError):
+            pass
+    return result
+
+cpu_start = time.monotonic()
+proc_a = process_ticks()
+cpu_a = cpu_ticks()
+vmkeys = ("pswpin", "pswpout", "pgmajfault", "oom_kill")
 a = numeric("/proc/vmstat", vmkeys)
 start = time.monotonic()
 time.sleep(1.5)
 b = numeric("/proc/vmstat", vmkeys)
 elapsed = time.monotonic() - start
+cpu_b = cpu_ticks()
+proc_b = process_ticks()
+cpu_elapsed = time.monotonic() - cpu_start
 page = os.sysconf("SC_PAGE_SIZE")
-def rate(k):
+ticks = os.sysconf("SC_CLK_TCK")
+def counter_rate(k):
     if k not in a or k not in b or b[k] < a[k]:
         return None
-    return (b[k]-a[k])*page/elapsed
-mem = numeric("/proc/meminfo", ("MemTotal","MemAvailable","SwapTotal","SwapFree","SwapCached"))
+    return (b[k]-a[k])/elapsed
+def rate(k):
+    value = counter_rate(k)
+    return value * page if value is not None else None
+def process_cpu(pid):
+    before, after = proc_a.get(pid), proc_b.get(pid)
+    if not before or not after or before[0] != after[0] or after[1]<before[1]:
+        return None
+    return 100.0*(after[1]-before[1])/ticks/cpu_elapsed
+cpu_busy = cpu_wait = cpu_steal = None
+if cpu_a and cpu_b:
+    d = [new-old for old,new in zip(cpu_a,cpu_b)]
+    if min(d)>=0 and sum(d)>0:
+        total = sum(d)
+        cpu_busy = 100.0*(d[0]+d[1]+d[2]+d[5]+d[6])/total
+        cpu_wait = 100.0*d[4]/total
+        cpu_steal = 100.0*d[7]/total
+load = None
+try:
+    load = [float(x) for x in P("/proc/loadavg").read_text().split()[:3]]
+    if len(load)!=3:
+        load = None
+except (OSError, ValueError):
+    pass
+uptime = None
+try:
+    uptime = float(P("/proc/uptime").read_text().split()[0])
+except (OSError, ValueError, IndexError):
+    pass
+mem = numeric("/proc/meminfo", ("MemTotal","MemAvailable","MemFree","Buffers","Cached","SReclaimable","Slab","AnonPages","Shmem","Dirty","Writeback","SwapTotal","SwapFree","SwapCached"))
 swaps = []
 for line in P("/proc/swaps").read_text().splitlines()[1:]:
     f = line.split()
     if len(f) == 5:
         swaps.append(dict(path=f[0], kind=f[1], sizeKiB=int(f[2]), usedKiB=int(f[3]), priority=int(f[4])))
-psi = {}
-try:
-    for row in P("/proc/pressure/memory").read_text().splitlines():
-        f = row.split()
-        psi[f[0]] = float(next(x.split("=")[1] for x in f[1:] if x.startswith("avg10=")))
-except (OSError,ValueError,StopIteration):
-    pass
+def pressure(resource):
+    result = {}
+    try:
+        for row in P("/proc/pressure").joinpath(resource).read_text().splitlines():
+            f = row.split()
+            result[f[0]] = float(next(x.split("=")[1] for x in f[1:] if x.startswith("avg10=")))
+    except (OSError,ValueError,StopIteration,IndexError):
+        pass
+    return result
+psi = pressure("memory")
+cpu_psi = pressure("cpu")
+io_psi = pressure("io")
 processes = []
 for p in P("/proc").iterdir():
     if not p.name.isdigit():
@@ -289,13 +366,14 @@ for p in P("/proc").iterdir():
         def value(key):
             return int(fields[key].split()[0]) if key in fields else None
         name = fields.get("Name","")[:64]
-        processes.append(dict(pid=int(p.name),name=name,rssKiB=value("VmRSS"),swapKiB=value("VmSwap"),threads=value("Threads")))
+        processes.append(dict(pid=int(p.name),name=name,rssKiB=value("VmRSS"),swapKiB=value("VmSwap"),threads=value("Threads"),cpuPercentOfOneCore=process_cpu(int(p.name))))
     except (OSError,ValueError,IndexError):
         pass
 # Include both services even if not among top processes. No cmdline/env.
 top = sorted(processes,key=lambda p:p["rssKiB"],reverse=True)[:12]
 top += sorted(processes,key=lambda p:p["swapKiB"] or 0,reverse=True)[:8]
-top += [p for p in processes if p["name"].lower().startswith(("xray","x-ui","3x-ui"))][:20]
+top += sorted(processes,key=lambda p:p["cpuPercentOfOneCore"] or 0,reverse=True)[:8]
+top += [p for p in processes if p["name"].lower().startswith(("xray","x-ui","3x-ui"))][:12]
 top = list({p["pid"]:p for p in top}.values())
 helper = False
 state = "unavailable"
@@ -314,6 +392,6 @@ try:
     swappiness = int(P("/proc/sys/vm/swappiness").read_text())
 except (OSError,ValueError):
     swappiness = None
-print(json.dumps(dict(schema=1,mem=mem,swaps=swaps,swapIn=rate("pswpin"),swapOut=rate("pswpout"),psiSome=psi.get("some"),psiFull=psi.get("full"),swappiness=swappiness,processes=top,helperReady=helper,unitState=state,unitResult=unitresult)))
+print(json.dumps(dict(schema=1,mem=mem,swaps=swaps,swapIn=rate("pswpin"),swapOut=rate("pswpout"),psiSome=psi.get("some"),psiFull=psi.get("full"),swappiness=swappiness,cpuBusyPercent=cpu_busy,cpuIowaitPercent=cpu_wait,cpuStealPercent=cpu_steal,loadAverage=load,cpuPsiSome=cpu_psi.get("some"),ioPsiSome=io_psi.get("some"),ioPsiFull=io_psi.get("full"),sampleSeconds=elapsed,processSampleSeconds=cpu_elapsed,logicalCpuCount=os.cpu_count(),osUptimeSeconds=uptime,majorPageFaultsPerSecond=counter_rate("pgmajfault"),oomKillsSinceBoot=b.get("oom_kill"),processes=top,helperReady=helper,unitState=state,unitResult=unitresult)))
 """#
 }

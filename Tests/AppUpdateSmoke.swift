@@ -64,6 +64,9 @@ struct AppUpdateSmoke {
         precondition(betaUpdate?.id == 22 && betaUpdate?.asset(.source)?.name == betaName && betaUpdate?.asset(.universal)?.name == betaBinaryName)
         precondition(AppReleaseService.latest([published,beta], current: version("0.1.5-alpha"), includePrereleases: false) == nil)
         precondition(AppReleaseService.latest([published,beta], current: version("1.0.0-beta"), includePrereleases: true) == nil)
+        let betaPatch = release(23, "v1.0.1-beta", prerelease: true)
+        precondition(AppReleaseService.latest([beta,betaPatch], current: version("1.0.0-beta"), includePrereleases: true)?.id == 23)
+        precondition(AppReleaseService.latest([beta,betaPatch], current: version("1.0.1-beta"), includePrereleases: true) == nil)
 
         precondition(!foreign.isOfficial(for: alpha.tag_name) && !badDigest.isOfficial(for: alpha.tag_name))
         let encoder = JSONEncoder()

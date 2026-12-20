@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 struct SSHObservation {
     let report: SSHReport
@@ -24,6 +25,7 @@ struct SSHOperationLog: Identifiable {
         var copy=config;copy.panelAddress=profile.baseURL?.absoluteString ?? ""
         sshConfigurations[profile.id]=copy
         sshReports.removeValue(forKey:profile.id)
+        sshLoadHistory.removeValue(forKey:profile.id)
         sshLog(profile.id,"SSH-параметры сохранены. Сначала выполните диагностику.")
     }
     func sshLog(_ id:UUID,_ message:String) {
@@ -32,6 +34,91 @@ struct SSHOperationLog: Identifiable {
         items.insert(SSHOperationLog(message:message),at:0)
         sshLogs[id]=Array(items.prefix(30))
     }
+    @discardableResult
+    func rememberSSH(_ report: SSHReport, id: UUID) -> LoadSSHSnapshot {
+        let now = Date()
+        sshReports[id] = SSHObservation(report: report, time: now)
+        let safe = LoadReportBuilder.sshSnapshot(report, capturedAt: now)
+        var samples = sshLoadHistory[id] ?? []
+        samples.append(safe)
+        sshLoadHistory[id] = Array(samples.filter { $0.capturedAt >= now.addingTimeInterval(-86_400) }.suffix(24))
+        return safe
+    }
+
+    // Capture only the selected profile, with independent SSH and API results.
+    // A disconnected or failing source does not prevent a partial report.
+    func captureLoadReport(_ profile: ServerProfile) async throws -> ServerLoadReport {
+        let id = profile.id
+        guard selectedID == id, !sshBusy.contains(id), !serverOperations.contains(id) else {
+            throw AppError.message("Дождитесь окончания операции на выбранном сервере.")
+        }
+        sshBusy.insert(id)
+        defer { sshBusy.remove(id) }
+        let requested = Date()
+        let config = sshConfiguration(profile)
+        let client = connected && api?.profile.id == id ? api : nil
+        let previous = (sshLoadHistory[id] ?? []).filter { $0.capturedAt >= requested.addingTimeInterval(-86_400) }
+        let panel = LoadReportBuilder.panelSnapshot(status, capturedAt: lastUpdated)
+        func series(_ source: [DashboardMetric:[MetricPoint]]) -> [LoadSeries] {
+            DashboardMetric.allCases.compactMap { metric in
+                let samples = (source[metric] ?? []).map { LoadSample(time: $0.date, value: $0.value) }
+                return LoadReportBuilder.series(metric, samples: samples, at: requested)
+            }
+        }
+        let local = series(localMetricHistory)
+        let cached = series(metricHistory)
+        // Independent, existing read-only overview endpoint. Never export its
+        // raw response or error text (both can contain server identifiers).
+        let historyTask = Task<(LoadSourceState, [LoadSeries]), Never> { @MainActor in
+            guard let client else { return (.notConnected, []) }
+            do {
+                let raw = try await client.overviewHistory(bucket: DashboardRange.oneDay.rawValue)
+                guard case .object = raw else { return (.unavailable, []) }
+                let rows = LoadReportBuilder.history(raw, at: Date())
+                return (rows.isEmpty ? .empty : .fresh, rows)
+            } catch { return (.unavailable, []) }
+        }
+        let historyDeadline = Task {
+            do { try await Task.sleep(nanoseconds: 20_000_000_000) }
+            catch { return }
+            historyTask.cancel()
+        }
+        defer { historyDeadline.cancel(); historyTask.cancel() }
+        var sshData: SSHReport?
+        var sshState: LoadSourceState = config == nil ? .notConfigured : .unavailable
+        var fresh: LoadSSHSnapshot?
+        if let config {
+            do {
+                let report = try await SSHTransport.diagnostic(config)
+                sshData = report
+                fresh = LoadReportBuilder.sshSnapshot(report, capturedAt: Date())
+                sshState = .fresh
+            } catch {
+                // Generic state only in the export; no raw SSH stderr.
+                sshState = .unavailable
+            }
+        }
+        let (historyState, history) = await historyTask.value
+        guard selectedID == id, let current = profiles.first(where: { $0.id == id }),
+              current.sameLogin(as: profile), sshConfiguration(current) == config else {
+            throw AppError.message("Профиль изменился во время сбора отчёта. Повторите на нужном сервере.")
+        }
+        if let sshData, let fresh {
+            // Retain the actual measurement time, not the later history response time.
+            sshReports[id] = SSHObservation(report: sshData, time: fresh.capturedAt)
+            sshLoadHistory[id] = Array((previous + [fresh]).suffix(24))
+            sshLog(id, "Собран разовый отчёт о нагрузке. Данные сервера не изменены.")
+        } else if config != nil {
+            // No old sample can be used as fresh permission for swap reset.
+            sshReports.removeValue(forKey: id)
+            sshLog(id, "Свежий SSH-замер недоступен. Отчёт содержит другие доступные данные.")
+        }
+        return ServerLoadReport(applicationVersion: AppVersion.display, requestedAt: requested, completedAt: Date(),
+                                sshState: sshState, ssh: fresh, previousSSH: previous,
+                                panel: panel, panelHistoryState: historyState, panelHistory: history,
+                                cachedPanelHistory: cached, localPanelHistory: local)
+    }
+
     func checkSSH(_ profile: ServerProfile) async {
         let id = profile.id
         guard selectedID == id, let config = sshConfiguration(profile),
@@ -56,7 +143,7 @@ struct SSHOperationLog: Identifiable {
         do {
             let report=try await SSHTransport.diagnostic(config)
             guard let current=profiles.first(where:{$0.id==id}),sshConfiguration(current)==config else{return}
-            sshReports[id]=SSHObservation(report:report,time:Date())
+            rememberSSH(report,id:id)
             sshLog(id,"SSH-диагностика получена. Данные не изменены.")
         } catch {sshLog(id,error.localizedDescription)}
     }
@@ -73,7 +160,7 @@ struct SSHOperationLog: Identifiable {
         sshLog(id,"Повторная проверка памяти перед очисткой…")
         do {
             let fresh=try await SSHTransport.diagnostic(config)
-            sshReports[id]=SSHObservation(report:fresh,time:Date())
+            rememberSSH(fresh,id:id)
             if let reason=fresh.blockReason {sshLog(id,"Операция отменена: "+reason);return}
             guard selectedID==id,let current=profiles.first(where:{$0.id==id}),sshConfiguration(current)==config else {
                 sshLog(id,"Операция отменена: выбран другой сервер.");return
@@ -83,7 +170,7 @@ struct SSHOperationLog: Identifiable {
             do {
                 try await SSHTransport.reset(config)
                 let after=try await SSHTransport.diagnostic(config)
-                sshReports[id]=SSHObservation(report:after,time:Date())
+                rememberSSH(after,id:id)
                 if after.swaps.contains(where:{$0.path=="/swapfile" && $0.kind=="file"}), after.unitState=="inactive", after.unitResult=="success" {
                     sshLog(id,"Служба подтвердила завершение. Swap активен. Использовано: "+bytes(Double(after.swapUsed)*1024)+".")
                 } else {
@@ -105,11 +192,16 @@ struct SSHOperationLog: Identifiable {
     @EnvironmentObject var store:AppStore
     @State private var editing=false
     @State private var confirmation:ServerProfile?
+    @State private var exportingLoad = false
+    @State private var loadExportMessage: String?
     var body:some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 if let profile=store.selected {
                     header(profile)
+                    if let loadExportMessage {
+                        Text(loadExportMessage).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                     if let config=store.sshConfiguration(profile) {
                         connectionCard(profile,config:config)
                         if let observation=store.sshReports[profile.id] {
@@ -149,12 +241,54 @@ struct SSHOperationLog: Identifiable {
         config.host=profile.baseURL?.host ?? ""
         return config
     }
-    private func header(_ profile:ServerProfile)->some View {
-        VStack(alignment:.leading,spacing:4) {
-            Text("Управление сервером").font(.title2.weight(.semibold))
-            Text(profile.name+" · SSH").foregroundStyle(.secondary)
+    private func header(_ profile: ServerProfile) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Управление сервером").font(.title2.weight(.semibold))
+                Text(profile.name+" · SSH").foregroundStyle(.secondary)
+            }
+            Spacer()
+            if exportingLoad { ProgressView().controlSize(.small) }
+            Button {
+                Task { await exportLoadReport(profile) }
+            } label: {
+                Label("Сохранить отчёт о нагрузке…", systemImage: "square.and.arrow.down")
+            }
+            .disabled(exportingLoad || store.sshBusy.contains(profile.id) || store.serverOperations.contains(profile.id))
+            .help("Свежий SSH-замер и доступная история панели за 24 часа. JSON без адресов, логинов, ключей и клиентских данных.")
         }
     }
+
+    private func exportLoadReport(_ profile: ServerProfile) async {
+        guard !exportingLoad else { return }
+        exportingLoad = true
+        loadExportMessage = "Собираем данные о нагрузке…"
+        defer { exportingLoad = false }
+        do {
+            let report = try await store.captureLoadReport(profile)
+            guard store.selectedID == profile.id else {
+                loadExportMessage = "Отчёт отменён: выбран другой сервер."
+                return
+            }
+            let data = try report.encoded()
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = "3xuist-load-report-" + formatter.string(from: report.requestedAt) + ".json"
+            panel.allowedContentTypes = [.json]
+            panel.canCreateDirectories = true
+            guard panel.runModal() == .OK, let url = panel.url else {
+                loadExportMessage = nil
+                return
+            }
+            try data.write(to: url, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            let partial = report.sshState != .fresh || report.panelHistoryState != .fresh
+            loadExportMessage = (partial ? "Частичный отчёт сохранён: " : "Отчёт сохранён: ") + url.lastPathComponent
+        } catch { loadExportMessage = "Не удалось сохранить отчёт: " + error.localizedDescription }
+    }
+
     private func connectionCard(_ profile:ServerProfile,config:SSHConfiguration)->some View {
         let busy=store.sshBusy.contains(profile.id)
         return VStack(alignment:.leading,spacing:10) {
@@ -314,6 +448,7 @@ struct SSHOperationLog: Identifiable {
                         store.sshConfigurations.removeValue(forKey:profile.id)
                         store.sshReports.removeValue(forKey:profile.id)
                         store.sshLogs.removeValue(forKey:profile.id)
+                        store.sshLoadHistory.removeValue(forKey:profile.id)
                         dismiss()
                     }.disabled(store.sshBusy.contains(profile.id) || store.serverOperations.contains(profile.id))
                 }

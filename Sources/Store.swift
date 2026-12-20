@@ -26,6 +26,8 @@ import AppKit
         }
     }
     @Published var sshReports:[UUID:SSHObservation]=[:]
+    // Bounded, privacy-filtered manual samples for incident reports; not persisted.
+    var sshLoadHistory: [UUID:[LoadSSHSnapshot]] = [:]
     @Published var sshBusy:Set<UUID>=[]
     @Published var sshLogs:[UUID:[SSHOperationLog]]=[:]
     @Published private(set) var clientSortKey:ClientSortKey = .presence
@@ -195,7 +197,7 @@ import AppKit
     func remove(_ p: ServerProfile) {
         guard !serverOperations.contains(p.id) else{return}
         panelUpdateRuns.removeValue(forKey:p.id);operationMessages.removeValue(forKey:p.id)
-        sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id)
+        sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id);sshLoadHistory.removeValue(forKey:p.id)
         dropSession(p.id,forgetCookies:true)
         if selectedID == p.id { select(nil) }
         profiles.removeAll { $0.id == p.id }; persist()
@@ -210,7 +212,7 @@ import AppKit
         if let index = profiles.firstIndex(where:{ $0.id == p.id }) {
             let prior=profiles[index]
             if prior.baseURL != p.baseURL {
-                sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id)
+                sshConfigurations.removeValue(forKey:p.id);sshReports.removeValue(forKey:p.id);sshLogs.removeValue(forKey:p.id);sshLoadHistory.removeValue(forKey:p.id)
             }
             if !prior.sameLogin(as:p) {
                 panelUpdateRuns.removeValue(forKey:p.id);operationMessages.removeValue(forKey:p.id)

@@ -6,3 +6,5 @@ trap 'rm -rf "$WORK"' EXIT
 PYTHONDONTWRITEBYTECODE=1 python3 Tests/test_swap_guard.py
 xcrun swiftc -swift-version 5 Sources/SSHDiagnostics.swift Sources/ClientOrdering.swift Tests/SSHSortSmoke.swift -o "$WORK/ssh-sort-smoke"
 "$WORK/ssh-sort-smoke"
+xcrun swiftc -swift-version 5 Sources/Models.swift Sources/SSHDiagnostics.swift Sources/LoadReport.swift Tests/LoadReportSmoke.swift -o "$WORK/load-report-smoke"
+"$WORK/load-report-smoke"
