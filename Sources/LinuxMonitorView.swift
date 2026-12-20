@@ -164,12 +164,24 @@ import UniformTypeIdentifiers
                 metric("Сокеты UDP",s.udpSockets.map{String($0)} ?? "—",detail:"Весь сервер",symbol:"network")
                 metric("PSI памяти",percent(s.psiSome),detail:"OOM: "+(s.oomKills.map{String($0)} ?? "—")+" с загрузки",symbol:"memorychip")
             }
-            HStack {
-                Text("Swap I/O: "+(s.swapIn.map{bytes($0)+"/с"} ?? "—")+" ↓ / "+(s.swapOut.map{bytes($0)+"/с"} ?? "—")+" ↑")
-                Spacer()
-                Text("Swappiness: "+(s.swappiness.map{String($0)} ?? "—"))
-            }.font(.caption).foregroundStyle(.secondary)
+            swapFooter(s)
         }
+    }
+    // Keep formatting outside SwiftUI's result builder. The old chained
+    // Optional.map / String + expression exceeds the Intel Release solver budget.
+    private func swapFooter(_ snapshot: LinuxSnapshot) -> some View {
+        let read: String = snapshot.swapIn.map { bytes($0) + "/с" } ?? "—"
+        let write: String = snapshot.swapOut.map { bytes($0) + "/с" } ?? "—"
+        let swappiness: String = snapshot.swappiness.map { String($0) } ?? "—"
+        let ioText: String = "Swap I/O: \(read) ↓ / \(write) ↑"
+        let swappinessText: String = "Swappiness: \(swappiness)"
+        return HStack {
+            Text(ioText)
+            Spacer()
+            Text(swappinessText)
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
     private func metric(_ title:String,_ value:String,detail:String,symbol:String)->some View {
         VStack(alignment:.leading,spacing:5) {
