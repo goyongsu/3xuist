@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 
 enum AppVersion {
-    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.1.0"
+    static let current=Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.2.0"
     static let releaseChannel = "beta"
     static var display: String { releaseChannel.isEmpty ? current : current + "-" + releaseChannel }
     // Numeric version first, then stable > rc > beta > alpha. Unknown tags
@@ -50,7 +50,7 @@ private struct InstallRequest {
     private var currentXray:String {store.status["xray"]["version"].text}
     private var selectedOperationMessage:String? {store.selectedID.flatMap{store.operationMessages[$0]}}
     private var awaitingResult:Bool {store.selectedID.flatMap{store.panelUpdateRuns[$0]} != nil}
-    private var canOperate:Bool {store.connected && !store.busy && !store.serverOperationActive && !awaitingResult}
+    private var canOperate:Bool {store.connected && !store.busy && !store.serverOperationActive && !awaitingResult && !(store.selectedID.map { store.sshBusy.contains($0) } ?? false)}
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -117,8 +117,11 @@ private struct InstallRequest {
                         }.panelCard()
                     }
                 } else {
-                    Text(store.selected?.isPanel == false ? "Для SSH-профиля доступно обновление приложения. Службы сервера не изменяются.":"Подключитесь к панели, чтобы проверить версии Xray и 3x-ui.").foregroundStyle(.secondary).panelCard()
+                    Text(store.selected?.isPanel == false ? "Для SSH-профиля доступны сведения о системных сервисах ниже.":"Подключитесь к панели, чтобы проверить версии Xray и 3x-ui.").foregroundStyle(.secondary).panelCard()
                     if let message=selectedOperationMessage {Text(message).font(.caption).panelCard()}
+                }
+                if let profile = store.selected {
+                    SystemUpdatesCard(profile: profile).id(profile.id)
                 }
             }.padding(20)
         }

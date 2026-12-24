@@ -151,7 +151,7 @@ enum LoadReportBuilder {
             "systemd-resolve","sshd","nginx","caddy","postgres","redis-server","dockerd","containerd",
             "containerd-shim","python","python3","bash","sh","zsh","node","java","mysqld","mariadbd",
             "cron","rsyslogd","journald","kswapd0","kcompactd0","kthreadd","dbus-daemon","systemctl",
-            "fail2ban-server","apt","apt-get","unattended-upgr"]
+            "fail2ban-server","apt","apt-get","unattended-upgr", "warp-svc", "adguardhome", "uvicorn", "mtproxy", "mtproto-proxy", "tproxy-server"]
         if known.contains(name) { return name }
         if name.hasPrefix("kworker/") { return "kworker" }
         return "other"

@@ -13,12 +13,15 @@ import AppKit
     @Published var linuxArchiveBusy:Set<UUID>=[]
     @Published var linuxArchiveErrors:[UUID:String]=[:]
     @Published var linuxPaused:Set<UUID>=[]
+    @Published var systemUpdatesReports: [UUID: SystemUpdateObservation] = [:]
+    @Published var systemUpdatesErrors: [UUID: String] = [:]
     var managementSections:[Section] {
         selected?.isPanel == false ? [.dashboard,.ssh] : [.dashboard,.clients,.inbounds,.groups,.nodes,.logs,.xray,.ssh]
     }
     func clearLinux(_ id:UUID) {
         linuxObservations.removeValue(forKey:id);linuxRecent.removeValue(forKey:id)
         linuxArchives.removeValue(forKey:id);linuxErrors.removeValue(forKey:id);linuxArchiveErrors.removeValue(forKey:id)
+        systemUpdatesReports.removeValue(forKey:id);systemUpdatesErrors.removeValue(forKey:id)
     }
     @Published var connected = false
     @Published private(set) var retainedSessionIDs: Set<UUID> = []
@@ -94,7 +97,7 @@ import AppKit
     @Published var operationMessages: [UUID:String] = [:]
 
     func beginServerOperation(_ id:UUID) -> Bool {
-        guard selectedID == id, connected, !busy, !serverOperations.contains(id) else {return false}
+        guard selectedID == id, connected, !busy, !sshBusy.contains(id), !serverOperations.contains(id) else {return false}
         serverOperations.insert(id)
         return true
     }

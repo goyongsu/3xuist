@@ -25,5 +25,7 @@ it; otherwise contact the maintainer privately at https://t.me/goyongsu.
 
 Linux/Telegram Proxy profiles use fixed read-only SSH collectors for systemd, /proc, and sysstat. Optional MTProxy stats are fetched only over loopback. No sudo, remote installation, service mutation, log capture, or raw execution arguments are used in this profile type. The Linux diagnostic report contains only normalized technical metrics and known service labels; inspect it before sharing.
 
+The system update inventory uses a fixed read-only SSH collector for known systemd units, /proc/comm and local APT metadata. It does not refresh repositories, request sudo, install packages, execute service binaries or restart services. Package candidates reflect the server’s existing cache and configured repositories; no result is treated as proof of the most recent upstream release. Results stay in memory per SSH profile.
+
 The beta release build is ad-hoc signed. Developer ID signing and notarization
 are not configured; prefer building from source locally until they are added.

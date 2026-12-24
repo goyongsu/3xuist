@@ -81,3 +81,8 @@ assert linux.split('static let linuxMonitorScript = #"""\n',1)[1].split('"""#',1
 assert 'var kind: ServerKind? = nil' in (root/"Sources/Models.swift").read_text()
 assert "Tests/LinuxMonitorSmoke.swift" in (root/"Scripts/test-ssh-sort.sh").read_text()
 print("Linux monitor: fixed collector and migration smoke test included.")
+updates=(root/"Sources/SystemUpdates.swift").read_text()
+assert updates.split('static let systemUpdatesScript = #"""\n',1)[1].split('"""#',1)[0]==(root/"ServerSupport/system-updates.py").read_text()
+assert 'Tests/SystemUpdatesSmoke.swift' in (root/"Scripts/test-ssh-sort.sh").read_text()
+assert 'Tests/test_system_updates.py' in (root/"Scripts/test-ssh-sort.sh").read_text()
+print("System updates: fixed read-only collector and fixture tests included.")

@@ -12,6 +12,9 @@ import Foundation
         precondition(ssh.metrics["loadAverage15m"] == 3)
         precondition(ssh.memoryKiB["Cached"] == 150000 && ssh.memoryKiB["private_marker"] == nil)
         precondition(ssh.processes.map(\.name) == ["xray","other"])
+        precondition(LoadReportBuilder.processName("warp-svc") == "warp-svc")
+        precondition(LoadReportBuilder.processName("AdGuardHome") == "adguardhome")
+        precondition(LoadReportBuilder.processName("uvicorn") == "uvicorn")
         precondition(ssh.processes[0].cpuPercentOfOneCore == 125)
         precondition(ssh.helperState == "unknown" && ssh.swapAreas[0].isStandardSwapfile == false)
 
